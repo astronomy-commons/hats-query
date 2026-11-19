@@ -2718,7 +2718,7 @@ dependencies = [
  "log",
  "md-5",
  "percent-encoding",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
  "serde_json",
  "tokio",
@@ -3037,15 +3037,6 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
-
-[[package]]
-name = "quick-xml"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11bafc859c6815fbaffbbbf4229ecb767ac913fecb27f9ad4343662e9ef099ea"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "quick-xml"
@@ -3863,7 +3854,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "votable"
 version = "0.7.0"
-source = "git+https://github.com/lincc-frameworks/cds-votable-rust.git?branch=rm-serde-pin#f280dc5eb89be14fa646b0fd8905d20dbccdb8b4"
+source = "git+https://github.com/lincc-frameworks/cds-votable-rust.git?branch=update-quick-xml#4b2f9b6e572d2532a844f97b4fae74c383463394"
 dependencies = [
  "base64 0.22.1",
  "bitvec",
@@ -3874,7 +3865,7 @@ dependencies = [
  "once_cell",
  "paste",
  "quick-error",
- "quick-xml 0.23.1",
+ "quick-xml",
  "serde",
  "serde_json",
  "serde_yaml",

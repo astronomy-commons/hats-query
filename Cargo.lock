@@ -1971,6 +1971,7 @@ dependencies = [
  "config",
  "datafusion",
  "futures-util",
+ "half",
  "itertools",
  "java-properties",
  "mime",

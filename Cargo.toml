@@ -22,7 +22,7 @@ hats-query-core = { path = "hats-query-core", version = "0.0.0" }
 # Must use the same "object_store" version as datafusion
 object_store_opendal = { version = "0.60" , default-features = false }
 # Must match the "opendal" version used by object_store_opendal
-opendal = { version = "0.59", default-features = false, features = ["services-fs"] }
+opendal = { version = "0.59", default-features = false, features = ["executors-tokio", "services-fs"] }
 # Crate version must match to the version used by arrow-pyarrow. ABI3 version should match the minimum supported Python
 # version and must be kept in sync with CIBW_BUILD in .github/workflows/publish-to-pypi.yml.
 pyo3 = { version = "0.29", features = ["abi3-py311", "bytes"] }

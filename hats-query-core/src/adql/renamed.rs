@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use datafusion::arrow::datatypes::{DataType, FieldRef};
 use datafusion::common::config::ConfigOptions;
-use datafusion::common::{ExprSchema, Result, ScalarValue};
+use datafusion::common::{Result, ScalarValue};
 use datafusion::logical_expr::interval_arithmetic::Interval;
 use datafusion::logical_expr::preimage::PreimageResult;
 use datafusion::logical_expr::simplify::{ExprSimplifyResult, SimplifyContext};
@@ -32,7 +32,7 @@ impl Renamed {
 }
 
 // Mirrors DataFusion's private AliasedScalarUDFImpl, except for the name, aliases, and
-// display_name/schema_name, which use our name the same way as the trait defaults do.
+// schema_name, which uses our name the same way as the trait default does.
 #[warn(clippy::missing_trait_methods)] // Delegates, so it should implement every trait method
 impl ScalarUDFImpl for Renamed {
     fn name(&self) -> &str {
@@ -41,11 +41,6 @@ impl ScalarUDFImpl for Renamed {
 
     fn aliases(&self) -> &[String] {
         &[]
-    }
-
-    fn display_name(&self, args: &[Expr]) -> Result<String> {
-        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-        Ok(format!("{}({})", self.name, args.join(",")))
     }
 
     fn schema_name(&self, args: &[Expr]) -> Result<String> {
@@ -72,17 +67,16 @@ impl ScalarUDFImpl for Renamed {
         self.inner.return_field_from_args(args)
     }
 
-    fn is_nullable(&self, args: &[Expr], schema: &dyn ExprSchema) -> bool {
-        #[expect(deprecated)]
-        self.inner.is_nullable(args, schema)
-    }
-
     fn is_strict(&self) -> bool {
         self.inner.is_strict()
     }
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         self.inner.invoke_with_args(args)
+    }
+
+    fn should_evaluate_const(&self, args: &[&ScalarValue]) -> bool {
+        self.inner.should_evaluate_const(args)
     }
 
     fn simplify(&self, args: Vec<Expr>, info: &SimplifyContext) -> Result<ExprSimplifyResult> {
@@ -123,6 +117,15 @@ impl ScalarUDFImpl for Renamed {
 
     fn output_ordering(&self, inputs: &[ExprProperties]) -> Result<SortProperties> {
         self.inner.output_ordering(inputs)
+    }
+
+    fn supports_range_key_locality_analysis(
+        &self,
+        argument_types: &[DataType],
+        literal_arguments: &[Option<&ScalarValue>],
+    ) -> bool {
+        self.inner
+            .supports_range_key_locality_analysis(argument_types, literal_arguments)
     }
 
     fn preserves_lex_ordering(&self, inputs: &[ExprProperties]) -> Result<bool> {

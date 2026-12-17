@@ -4,15 +4,17 @@ use chrono::{NaiveDate, NaiveTime};
 use datafusion::arrow::array::{
     Array, ArrayRef, AsArray, FixedSizeListArray, GenericListArray, OffsetSizeTrait, PrimitiveArray,
 };
-use datafusion::arrow::buffer::OffsetBuffer;
+use datafusion::arrow::buffer::{OffsetBuffer, ScalarBuffer};
 use datafusion::arrow::compute::{CastOptions, cast_with_options, max, min};
 use datafusion::arrow::datatypes::{
-    ArrowPrimitiveType, ArrowTimestampType, DataType, Date32Type, TimeUnit,
-    TimestampMicrosecondType, TimestampMillisecondType, TimestampNanosecondType,
+    ArrowNativeType as _, ArrowPrimitiveType, ArrowTimestampType, DataType, Date32Type, Int64Type,
+    TimeUnit, TimestampMicrosecondType, TimestampMillisecondType, TimestampNanosecondType,
     TimestampSecondType, UInt64Type,
 };
 use datafusion::arrow::util::display::{ArrayFormatter, FormatOptions};
 use datafusion::common::{DataFusionError, Result as DFResult};
+use itertools::Either;
+use std::iter::once;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -76,15 +78,7 @@ impl ArrowArrayVoExt for ArrayRef {
                 }?;
                 strict_cast(self, &DataType::Utf8)
             }
-            // The cast to long would fail with a message about the value only
-            DataType::UInt64 => {
-                if let Some(value) = max(self.as_primitive::<UInt64Type>())
-                    && i64::try_from(value).is_err()
-                {
-                    return Err(VoConversionErrorKind::LongOverflow(value).into());
-                }
-                strict_cast(self, &DataType::Int64)
-            }
+            DataType::UInt64 => uint64_storage(self.as_primitive(), once(0..self.len())),
             DataType::List(_) => list_storage(self.as_list::<i32>()),
             DataType::LargeList(_) => list_storage(self.as_list::<i64>()),
             // The cast collects only the elements of the rows, its offsets start at 0
@@ -102,10 +96,15 @@ impl ArrowArrayVoExt for ArrayRef {
                     )));
                 };
                 let list = self.as_fixed_size_list();
+                let length = size.as_usize();
+                let valid_elements =
+                    valid_rows(list).map(|rows| rows.start * length..rows.end * length);
+                let values =
+                    elements_storage(list.values(), valid_elements).map_err(in_array_element)?;
                 Ok(Arc::new(FixedSizeListArray::try_new(
                     item,
                     size,
-                    list.values().storage_array().map_err(in_array_element)?,
+                    values,
                     list.nulls().cloned(),
                 )?))
             }
@@ -136,10 +135,9 @@ fn list_storage<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> DFResult<Arra
     let offsets = list.offsets();
     let first = offsets[0].as_usize();
     let last = offsets[offsets.len() - 1].as_usize();
-    let values = list
-        .values()
-        .slice(first, last - first)
-        .storage_array()
+    let valid_elements = valid_rows(list)
+        .map(|rows| offsets[rows.start].as_usize() - first..offsets[rows.end].as_usize() - first);
+    let values = elements_storage(&list.values().slice(first, last - first), valid_elements)
         .map_err(in_array_element)?;
     // Offsets into the elements of the rows
     let offsets = if first == 0 {
@@ -152,6 +150,53 @@ fn list_storage<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> DFResult<Arra
         offsets,
         values,
         list.nulls().cloned(),
+    )?))
+}
+
+/// Ranges of consecutive non-null rows of an array.
+fn valid_rows(array: &dyn Array) -> impl Iterator<Item = Range<usize>> {
+    match array.nulls() {
+        Some(nulls) => Either::Left(nulls.valid_slices().map(|(start, end)| start..end)),
+        None => Either::Right(once(0..array.len())),
+    }
+}
+
+/// Converts the child array of a list to its
+/// [crate::arrow_votable::data_type::ArrowDataTypeVoExt::storage_type].
+///
+/// `valid` are the ranges of elements of non-null rows. Elements of null rows are arbitrary, so
+/// they are not checked, and their converted values are arbitrary too.
+fn elements_storage(
+    values: &ArrayRef,
+    valid: impl Iterator<Item = Range<usize>>,
+) -> DFResult<ArrayRef> {
+    match values.data_type() {
+        DataType::Dictionary(_key, value) => elements_storage(&strict_cast(values, value)?, valid),
+        DataType::UInt64 => uint64_storage(values.as_primitive(), valid),
+        // Conversion of other numeric and boolean types never fails because of a value
+        _ => values.storage_array(),
+    }
+}
+
+/// Reinterprets uint64 values as int64 without copying them, failing if a non-null value in the
+/// `valid` ranges is above the int64 maximum.
+fn uint64_storage(
+    array: &PrimitiveArray<UInt64Type>,
+    valid: impl Iterator<Item = Range<usize>>,
+) -> DFResult<ArrayRef> {
+    let largest = valid
+        .filter_map(|range| max(&array.slice(range.start, range.len())))
+        .max();
+    if let Some(value) = largest
+        && i64::try_from(value).is_err()
+    {
+        return Err(VoConversionErrorKind::LongOverflow(value).into());
+    }
+    // Values up to the int64 maximum have the same bytes in both types
+    let values = ScalarBuffer::from(array.values().inner().clone());
+    Ok(Arc::new(PrimitiveArray::<Int64Type>::try_new(
+        values,
+        array.nulls().cloned(),
     )?))
 }
 
@@ -257,8 +302,10 @@ mod tests {
         TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray, UInt16Array,
         UInt64Array,
     };
-    use datafusion::arrow::buffer::{NullBuffer, ScalarBuffer};
-    use datafusion::arrow::datatypes::{Field, Float32Type, Float64Type, Int16Type, Int32Type};
+    use datafusion::arrow::buffer::NullBuffer;
+    use datafusion::arrow::datatypes::{
+        Field, FieldRef, Float32Type, Float64Type, Int16Type, Int32Type,
+    };
     use half::f16;
 
     fn strings(array: ArrayRef) -> Vec<Option<String>> {
@@ -332,6 +379,135 @@ mod tests {
                 Arc::new(Int64Array::from(vec![1, 2])),
                 Some(NullBuffer::from(vec![true, false])),
             )
+        );
+    }
+
+    /// Lists of all types with rows `[1, 2], null, [3, 4]`, where the null row has elements.
+    fn lists_with_null_row(item: &FieldRef, values: &ArrayRef) -> Vec<ArrayRef> {
+        let nulls = Some(NullBuffer::from(vec![true, false, true]));
+        vec![
+            Arc::new(ListArray::new(
+                Arc::clone(item),
+                OffsetBuffer::from_lengths([2, 2, 2]),
+                Arc::clone(values),
+                nulls.clone(),
+            )),
+            Arc::new(LargeListArray::new(
+                Arc::clone(item),
+                OffsetBuffer::from_lengths([2, 2, 2]),
+                Arc::clone(values),
+                nulls.clone(),
+            )),
+            Arc::new(LargeListViewArray::new(
+                Arc::clone(item),
+                ScalarBuffer::from(vec![0, 2, 4]),
+                ScalarBuffer::from(vec![2, 2, 2]),
+                Arc::clone(values),
+                nulls.clone(),
+            )),
+            Arc::new(FixedSizeListArray::new(
+                Arc::clone(item),
+                2,
+                Arc::clone(values),
+                nulls,
+            )),
+        ]
+    }
+
+    /// Elements of a row of a list storage array, [None] for a null row.
+    fn int64_row(storage: &ArrayRef, i: usize) -> Option<Vec<i64>> {
+        let row = match storage.data_type() {
+            DataType::List(_) => storage.as_list::<i32>().value(i),
+            DataType::LargeList(_) => storage.as_list::<i64>().value(i),
+            _ => storage.as_fixed_size_list().value(i),
+        };
+        storage
+            .is_valid(i)
+            .then(|| row.as_primitive::<Int64Type>().values().to_vec())
+    }
+
+    /// Elements of null rows are arbitrary and not checked.
+    #[test]
+    fn uint64_overflow_in_null_row() {
+        let plain: ArrayRef = Arc::new(UInt64Array::from(vec![1, 2, u64::MAX, u64::MAX, 3, 4]));
+        let dictionary: ArrayRef = Arc::new(
+            DictionaryArray::<Int32Type>::try_new(
+                Int32Array::from(vec![0, 1, 4, 4, 2, 3]),
+                Arc::new(UInt64Array::from(vec![1, 2, 3, 4, u64::MAX])),
+            )
+            .unwrap(),
+        );
+        for (values, nullable) in [(&plain, true), (&plain, false), (&dictionary, false)] {
+            let item = Arc::new(Field::new_list_field(values.data_type().clone(), nullable));
+            for list in lists_with_null_row(&item, values) {
+                let storage = list.storage_array().unwrap();
+                assert_eq!(
+                    storage.data_type(),
+                    &list.data_type().storage_type().unwrap()
+                );
+                let rows: Vec<_> = (0..3).map(|i| int64_row(&storage, i)).collect();
+                assert_eq!(
+                    rows,
+                    [Some(vec![1, 2]), None, Some(vec![3, 4])],
+                    "{:?}",
+                    list.data_type()
+                );
+
+                // The null row is the first one of the slice
+                let storage = list.slice(1, 2).storage_array().unwrap();
+                let rows: Vec<_> = (0..2).map(|i| int64_row(&storage, i)).collect();
+                assert_eq!(rows, [None, Some(vec![3, 4])], "{:?}", list.data_type());
+            }
+        }
+    }
+
+    /// Valid rows are checked, also when they follow a null row.
+    #[test]
+    fn uint64_overflow_after_null_row() {
+        let values: ArrayRef = Arc::new(UInt64Array::from(vec![
+            1,
+            2,
+            u64::MAX,
+            u64::MAX,
+            3,
+            u64::MAX - 1,
+        ]));
+        let item = Arc::new(Field::new_list_field(DataType::UInt64, false));
+        for list in lists_with_null_row(&item, &values) {
+            let error = list.storage_array().unwrap_err().to_string();
+            assert!(
+                error.contains("array element 18446744073709551614"),
+                "{:?}: {error}",
+                list.data_type()
+            );
+        }
+    }
+
+    /// Unsigned and signed long values share the buffer.
+    #[test]
+    fn uint64_not_copied() {
+        let values: ArrayRef = Arc::new(UInt64Array::from(vec![1, 2, u64::MAX, u64::MAX, 3, 4]));
+        let values_ptr = values
+            .as_primitive::<UInt64Type>()
+            .values()
+            .inner()
+            .as_ptr();
+        let item = Arc::new(Field::new_list_field(DataType::UInt64, false));
+        let list: ArrayRef = Arc::new(ListArray::new(
+            item,
+            OffsetBuffer::from_lengths([2, 2, 2]),
+            values,
+            Some(NullBuffer::from(vec![true, false, true])),
+        ));
+        let storage = list.storage_array().unwrap();
+        let elements = storage.as_list::<i32>().values();
+        assert_eq!(
+            elements
+                .as_primitive::<Int64Type>()
+                .values()
+                .inner()
+                .as_ptr(),
+            values_ptr
         );
     }
 

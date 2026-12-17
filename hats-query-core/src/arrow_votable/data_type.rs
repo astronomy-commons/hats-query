@@ -95,6 +95,9 @@ impl ArrowDataTypeVoExt for ArrowDataType {
             return Ok((datatype, None));
         }
         let vo_datatype = match &storage {
+            // CharASCII is the votable crate name of "char", its strings are written as UTF-8.
+            // CharUnicode, "unicodeChar", is UCS-2, which can't hold all Unicode characters, and
+            // is deprecated in the VOTable 1.6 draft.
             ArrowDataType::Utf8 => (Datatype::CharASCII, Some(ArraySize::Variable1D)),
             ArrowDataType::Binary => (Datatype::Byte, Some(ArraySize::Variable1D)),
             ArrowDataType::FixedSizeBinary(n) => (Datatype::Byte, Some(fixed_size(*n)?)),

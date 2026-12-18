@@ -4,12 +4,14 @@ mod availability;
 mod capabilities;
 mod examples;
 mod router;
+mod sync;
 mod tables;
 
 use availability::availability_handler;
 use capabilities::capabilities_handler;
 use examples::examples_handler;
 pub(super) use router::tap_router;
+use sync::sync_handler;
 use tables::tables_handler;
 
 /// URL path of the TAP service.

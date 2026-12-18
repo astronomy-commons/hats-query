@@ -1953,6 +1953,8 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "datafusion",
+ "form_urlencoded",
  "hats-query-core",
  "tokio",
  "tower-http",

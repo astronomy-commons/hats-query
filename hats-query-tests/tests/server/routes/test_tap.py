@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from xml.etree import ElementTree
 
-from pyvo.dal.tap import IVOA_DATETIME_FORMAT
+from pyvo.dal.tap import IVOA_DATETIME_FORMAT, TAPService
 
 
 def test_availability(client, vosi_availability_schema) -> None:
@@ -69,3 +69,39 @@ def test_examples(client) -> None:
     names = [element.text for element in document.findall(".//*[@property='name']")]
     # The examples of hats-query.example.toml
     assert names == ["Objects in a cone", "Object by id"]
+
+
+def test_sync_pyvo(live_server_url) -> None:
+    """Verify that pyvo runs sync queries over catalog and TAP_SCHEMA tables"""
+    service = TAPService(f"{live_server_url}/tap")
+
+    objects = service.run_sync("SELECT TOP 5 id, ra, dec FROM small_sky.object").to_table()
+    assert objects.colnames == ["id", "ra", "dec"]
+    assert len(objects) == 5
+
+    tables = service.run_sync("SELECT table_name FROM TAP_SCHEMA.tables").to_table()
+    assert "small_sky.object" in set(tables["table_name"])
+
+
+def test_sync_get_post(client) -> None:
+    """Verify that GET and POST sync queries return the same VOTable document"""
+    params = {"LANG": "ADQL", "QUERY": "SELECT schema_name FROM TAP_SCHEMA.schemas ORDER BY schema_name"}
+    get = client.get("/tap/sync", params=params)
+    post = client.post("/tap/sync", data=params)
+    for response in (get, post):
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/x-votable+xml"
+    assert get.content == post.content
+
+
+def test_sync_missing_lang(client) -> None:
+    """Verify that a sync query without LANG is a client error"""
+    response = client.get("/tap/sync", params={"QUERY": "SELECT 1"})
+    assert response.status_code == 400
+    assert "LANG" in response.text
+
+
+def test_sync_invalid_query(client) -> None:
+    """Verify that a sync query of an unknown table is a client error"""
+    response = client.get("/tap/sync", params={"LANG": "ADQL", "QUERY": "SELECT * FROM no_such.table"})
+    assert response.status_code == 400

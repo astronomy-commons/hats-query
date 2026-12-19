@@ -85,6 +85,8 @@ docs/                       Sphinx documentation sources
 
 - **File naming:** `hats-query-python/tests/<SUBDIR>/test_<name>.py`, mirroring the `python/hats_query/` layout.
   Server tests over its HTTP interface go to `hats-query-tests/tests/`.
+- **Rust unit tests:** go to a `{module}_tests.rs` file next to the module file, declared at the end of the module as
+  `#[cfg(test)] #[path = "{module}_tests.rs"] mod tests;`. Shared test helpers live in `hats-query-core/src/tests/`.
 - **Fixtures:** defined in `tests/conftest.py` of each project. Use existing fixtures, do not duplicate test data.
 - Default test run: `uv run pytest`, which runs both Python test suites with the settings from the root `pyproject.toml`
 - **Third-party test data:** git submodules in `test-data/git-submodules/`, fetch them with `git submodule update --init`.

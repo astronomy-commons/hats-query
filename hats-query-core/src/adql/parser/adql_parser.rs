@@ -5,9 +5,9 @@ use crate::adql::keywords::is_reserved_keyword;
 use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::options::{AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
-use datafusion::sql::sqlparser::ast::{Ident, Query};
+use datafusion::sql::sqlparser::ast::{Expr, Ident, Query, Value};
 use datafusion::sql::sqlparser::parser::ParserError;
-use datafusion::sql::sqlparser::tokenizer::{Location, Token, Word};
+use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token, Word};
 use recursive::recursive;
 
 /// Catalog, schema and table.
@@ -33,7 +33,10 @@ pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Q
 }
 
 /// A syntax error at the given place of the query.
-pub(super) fn error_at(message: impl std::fmt::Display, location: Location) -> ParserError {
+pub(in crate::adql) fn error_at(
+    message: impl std::fmt::Display,
+    location: Location,
+) -> ParserError {
     // Location is printed with a leading space, or as an empty string if it is not known
     ParserError::ParserError(format!("{message}{location}"))
 }
@@ -47,6 +50,19 @@ pub(super) fn unquoted_word(token: &Token) -> Option<&str> {
             ..
         }) => Some(value),
         _ => None,
+    }
+}
+
+/// `<unsigned_decimal>` and its place in the query.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct UnsignedDecimal {
+    pub(super) value: u64,
+    pub(super) span: Span,
+}
+
+impl UnsignedDecimal {
+    pub(super) fn into_expr(self) -> Expr {
+        Expr::Value(Value::Number(self.value.to_string(), false).with_span(self.span))
     }
 }
 
@@ -270,21 +286,20 @@ impl AdqlParser {
     }
 
     /// `<unsigned_decimal>`, i.e. digits only.
-    pub(super) fn parse_unsigned_decimal(&mut self) -> Result<u64> {
-        let number = match &self.tokens.peek().token {
+    pub(super) fn parse_unsigned_decimal(&mut self) -> Result<UnsignedDecimal> {
+        let next = self.tokens.peek();
+        let value = match &next.token {
             Token::Number(number, _) if is_unsigned_decimal(number) => number.parse(),
             _ => return self.tokens.unexpected("an unsigned integer"),
         };
-        match number {
-            // DataFusion has no larger numbers of rows
-            Ok(number) if i64::try_from(number).is_ok() => {
-                self.tokens.advance();
-                Ok(number)
-            }
-            _ => self
+        let Ok(value) = value else {
+            return self
                 .tokens
-                .unexpected(&format!("an integer up to {}", i64::MAX)),
-        }
+                .unexpected(&format!("an integer up to {}", u64::MAX));
+        };
+        let span = next.span;
+        self.tokens.advance();
+        Ok(UnsignedDecimal { value, span })
     }
 
     /// End of the query, with an optional semicolon.

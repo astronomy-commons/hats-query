@@ -1,23 +1,25 @@
 //! Queries, set operations and clauses of SELECT.
 
-use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, unquoted_word};
+use super::adql_parser::{
+    AdqlParser, MAX_TABLE_NAME_PARTS, Result, UnsignedDecimal, unquoted_word,
+};
 use super::expression::ExpressionKind;
 use super::table::table_alias;
 use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{
-    CastKind, Cte, DataType, Distinct, Expr, GroupByExpr, LimitClause, ObjectName, Offset,
-    OffsetRows, OrderBy, OrderByExpr, OrderByKind, OrderByOptions, OrderBySort, Query, Select,
-    SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, SetOperator, SetQuantifier,
-    TableWithJoins, Value, WildcardAdditionalOptions, With,
+    Cte, Distinct, Expr, GroupByExpr, LimitClause, ObjectName, Offset, OffsetRows, OrderBy,
+    OrderByExpr, OrderByKind, OrderByOptions, OrderBySort, Query, Select, SelectFlavor, SelectItem,
+    SelectItemQualifiedWildcardKind, SetExpr, SetOperator, SetQuantifier, TableWithJoins,
+    WildcardAdditionalOptions, With,
 };
 use datafusion::sql::sqlparser::tokenizer::{Location, Token};
 
 /// `<query_set_expression>` or a part of it.
 pub(super) enum SetOperand {
     /// A single SELECT and the number of rows given by its TOP
-    Select(Box<Select>, Option<u64>),
+    Select(Box<Select>, Option<UnsignedDecimal>),
     /// `( <select_expression> )` and its location
     Parenthesized(Box<Query>, Location),
     /// A set operation
@@ -304,10 +306,6 @@ impl AdqlParser {
                 "a column, since expressions in GROUP BY require ADQL 2.1",
             )?;
         }
-        // Only ORDER BY has column positions, here an integer is just a constant
-        if value.is_integer_constant() {
-            return Ok(not_position(value.into_value()?));
-        }
         value.into_value()
     }
 
@@ -334,11 +332,7 @@ impl AdqlParser {
                  since expressions in ORDER BY require ADQL 2.1",
             )?;
         }
-        let expr = if value.is_numeric_literal() && !value.is_unsigned_integer() {
-            not_position(value.into_value()?)
-        } else {
-            value.into_value()?
-        };
+        let expr = value.into_value()?;
         let sort = if self.tokens.consume_keyword(keyword!(ASC)) {
             Some(OrderBySort::Asc)
         } else if self.tokens.consume_keyword(keyword!(DESC)) {
@@ -362,7 +356,7 @@ impl AdqlParser {
             return Ok(None);
         }
         Ok(Some(Offset {
-            value: number(self.parse_unsigned_decimal()?),
+            value: self.parse_unsigned_decimal()?.into_expr(),
             rows: OffsetRows::None,
         }))
     }
@@ -380,20 +374,6 @@ fn set_operation(
         left: left.into_set_expr(),
         right: right.into_set_expr(),
     }))
-}
-
-/// Casts a numeric constant, so DataFusion doesn't take it for a position of a selected column.
-fn not_position(constant: Expr) -> Expr {
-    Expr::Cast {
-        kind: CastKind::Cast,
-        expr: Box::new(constant),
-        data_type: DataType::DoublePrecision,
-        format: None,
-    }
-}
-
-fn number(number: u64) -> Expr {
-    Expr::value(Value::Number(number.to_string(), false))
 }
 
 /// SELECT with no optional clauses.
@@ -442,11 +422,11 @@ pub(super) fn select_all(table: TableWithJoins) -> Query {
 fn query(
     body: Box<SetExpr>,
     order_by: Option<OrderBy>,
-    limit: Option<u64>,
+    limit: Option<UnsignedDecimal>,
     offset: Option<Offset>,
 ) -> Query {
     let limit_clause = (limit.is_some() || offset.is_some()).then(|| LimitClause::LimitOffset {
-        limit: limit.map(number),
+        limit: limit.map(UnsignedDecimal::into_expr),
         offset,
         limit_by: vec![],
     });

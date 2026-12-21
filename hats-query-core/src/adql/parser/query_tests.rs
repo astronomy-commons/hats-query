@@ -73,8 +73,8 @@ fn top() {
         ("SELECT * FROM t WHERE a = 1 LIMIT 10", "SELECT TOP"),
         ("SELECT * FROM t ORDER BY a LIMIT 10", "SELECT TOP"),
         (
-            "SELECT TOP 9223372036854775808 * FROM t",
-            "9223372036854775807",
+            "SELECT TOP 18446744073709551616 * FROM t",
+            "18446744073709551615",
         ),
         ("SELECT * FROM t FETCH FIRST 10 ROWS ONLY", "FETCH"),
     ]);
@@ -126,28 +126,6 @@ fn clauses() {
                 "OFFSET requires ADQL 2.1",
             ),
         ],
-    );
-}
-
-/// Constants are not positions of selected columns, unless they are unsigned integers in ORDER BY.
-#[test]
-fn constants_are_not_positions() {
-    for (query, expected) in [
-        (
-            "SELECT COUNT(*) FROM t GROUP BY 1, (2), -((+3)), a",
-            "SELECT COUNT(*) FROM t GROUP BY CAST(1 AS DOUBLE PRECISION), \
-             CAST((2) AS DOUBLE PRECISION), CAST(-((+3)) AS DOUBLE PRECISION), a",
-        ),
-        (
-            "SELECT a FROM t ORDER BY 1, 1.5, (1)",
-            "SELECT a FROM t ORDER BY 1, CAST(1.5 AS DOUBLE PRECISION), (1)",
-        ),
-    ] {
-        assert_eq!(reprint(query, AdqlVersion::V2_1).as_deref(), Ok(expected));
-    }
-    assert_invalid_in(
-        AdqlVersion::V2_0,
-        &[("SELECT COUNT(*) FROM t GROUP BY 1", "a column")],
     );
 }
 
@@ -243,5 +221,18 @@ fn common_table_expressions() {
             ),
             ("WITH a AS (SELECT * FROM t)", "SELECT"),
         ],
+    );
+}
+
+/// Constants in GROUP BY and ORDER BY are left as they are, see [`crate::adql::lower`].
+#[test]
+fn constants_in_group_by_and_order_by() {
+    assert_unchanged_since_2_1(&[
+        "SELECT COUNT(*) FROM t GROUP BY 1, (2), -((+3)), a",
+        "SELECT a FROM t ORDER BY 1, 1.5, (1)",
+    ]);
+    assert_invalid_in(
+        AdqlVersion::V2_0,
+        &[("SELECT COUNT(*) FROM t GROUP BY 1", "a column")],
     );
 }

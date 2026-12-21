@@ -39,4 +39,4 @@ mod table;
 mod test_utils;
 mod tokens;
 
-pub(super) use adql_parser::parse_adql;
+pub(super) use adql_parser::{error_at, parse_adql};

@@ -1,5 +1,6 @@
 //! Planning of ADQL queries with DataFusion.
 
+use super::lower::lower;
 use super::options::AdqlOptions;
 use super::parser::parse_adql;
 use datafusion::common::Result as DFResult;
@@ -14,7 +15,8 @@ async fn adql_query_to_plan(
     options: AdqlOptions,
 ) -> DFResult<LogicalPlan> {
     let state = session_context.state();
-    let query = parse_adql(query, options)?;
+    let mut query = parse_adql(query, options)?;
+    lower(&mut query)?;
     let statement = Statement::Statement(Box::new(SqlStatement::Query(Box::new(query))));
     let plan = state.statement_to_plan(statement).await?;
     // The ADQL grammar has nothing but queries, this is an additional safety check

@@ -6,6 +6,7 @@ mod dialect;
 mod functions;
 mod identifier;
 mod keywords;
+mod lower;
 mod math;
 mod options;
 mod parser;

@@ -427,7 +427,7 @@ impl AdqlParser {
         if self.tokens.peek().token != Token::LParen {
             return Ok(None);
         }
-        let length = self.parenthesized(Self::parse_unsigned_decimal)?;
+        let length = self.parenthesized(Self::parse_unsigned_decimal)?.value;
         Ok(Some(CharacterLength::IntegerLength { length, unit: None }))
     }
 }

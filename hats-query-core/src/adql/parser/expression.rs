@@ -188,31 +188,6 @@ impl Expression {
         is_unsigned_integer(&self.expr)
     }
 
-    /// Whether it is an `<unsigned_numeric_literal>`.
-    pub(super) fn is_numeric_literal(&self) -> bool {
-        matches!(
-            self.expr,
-            Expr::Value(ValueWithSpan {
-                value: Value::Number(..),
-                ..
-            })
-        )
-    }
-
-    /// Whether it is an integer literal with any signs and parentheses.
-    pub(super) fn is_integer_constant(&self) -> bool {
-        let mut expr = &self.expr;
-        while let Expr::Nested(inner)
-        | Expr::UnaryOp {
-            op: UnaryOperator::Plus | UnaryOperator::Minus,
-            expr: inner,
-        } = expr
-        {
-            expr = inner;
-        }
-        is_unsigned_integer(expr)
-    }
-
     /// Whether it is a `<signed_integer>`.
     pub(super) fn is_signed_integer(&self) -> bool {
         match &self.expr {

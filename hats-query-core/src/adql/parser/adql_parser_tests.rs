@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adql::options::AdqlLimits;
-use crate::adql::parser::test_utils::{
+use crate::adql::test_utils::{
     LIMITS, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
 };
 use crate::tests::lyonetia::{check_case, get_all_test_cases, test_report};

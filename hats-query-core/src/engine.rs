@@ -18,18 +18,6 @@ use datafusion::prelude::SessionContext;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
-/// What is allowed in ADQL queries, the same as before the options existed.
-const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
-    version: AdqlVersion::V2_1,
-    features: AdqlFeatures::ALL,
-    function_prefixes: &[],
-    limits: AdqlLimits {
-        // The default recursion limit of DataFusion's SQL parser
-        max_nesting: 51,
-        max_operations: 100,
-    },
-};
-
 /// A query engine reading from the virtual file system.
 pub struct Engine {
     /// The storage system: the mount tree and external locations.
@@ -40,6 +28,20 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// What ADQL queries of the service may have.
+    ///
+    /// There are no user defined functions yet. The limits keep the parser and the planner within
+    /// the 2 MiB stack of a Tokio worker, unit tests of ADQL check them.
+    pub const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
+        version: AdqlVersion::V2_1,
+        features: AdqlFeatures::ALL,
+        function_prefixes: &[],
+        limits: AdqlLimits {
+            max_nesting: 51,
+            max_operations: 100,
+        },
+    };
+
     /// Builds an engine serving the `tables` stored in the `mounts`.
     pub fn new(mounts: Vec<MountConfig>, tables: Vec<TapTableConfig>) -> DFResult<Self> {
         let storage = Storage::from_mount_configs(mounts)?;
@@ -73,7 +75,7 @@ impl Engine {
     pub async fn query(&self, adql: &str) -> DFResult<SendableRecordBatchStream> {
         self.ctx()
             .await?
-            .adql(adql, ADQL_OPTIONS)
+            .adql(adql, Self::ADQL_OPTIONS)
             .await?
             .execute_stream()
             .await

@@ -1,22 +1,22 @@
-//! Helpers for tests of the parser.
+//! Helpers for tests of ADQL.
 
+use crate::Engine;
 use crate::adql::features::AdqlFeatures;
 use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
-use crate::adql::parser::adql_parser::{Result, parse_adql};
+use crate::adql::parser::parse_adql;
 use crate::adql::version::AdqlVersion;
+use datafusion::sql::sqlparser::parser::ParserError;
 
-pub(super) const LIMITS: AdqlLimits = AdqlLimits {
-    // The default recursion limit of DataFusion's SQL parser
-    max_nesting: 51,
-    max_operations: 100,
-};
+/// Limits of the service, so tests of deep and long queries check that they are safe.
+pub(super) const LIMITS: AdqlLimits = Engine::ADQL_OPTIONS.limits;
 
-/// Prefixes of the functions declared in Lyonetia
+/// Prefixes of the functions declared in Lyonetia, there are no functions with them.
 const FUNCTION_PREFIXES: &[FunctionPrefix] = &[
     FunctionPrefix::new("ivo_").unwrap(),
     FunctionPrefix::new("eso_").unwrap(),
 ];
 
+/// Everything ADQL has is allowed.
 pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
     AdqlOptions {
         version,
@@ -27,7 +27,7 @@ pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
 }
 
 /// Parses the query and prints it back as SQL.
-pub(super) fn reprint(query: &str, version: AdqlVersion) -> Result<String> {
+pub(super) fn reprint(query: &str, version: AdqlVersion) -> Result<String, ParserError> {
     parse_adql(query, options(version)).map(|query| query.to_string())
 }
 

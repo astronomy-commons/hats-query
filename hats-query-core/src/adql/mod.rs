@@ -13,6 +13,8 @@ mod options;
 mod parser;
 mod register;
 mod renamed;
+#[cfg(test)]
+mod test_utils;
 mod version;
 
 use common::ADQL_UDF_PREFIX;

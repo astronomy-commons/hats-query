@@ -1,6 +1,6 @@
 //! Unit tests of [`crate::adql::parser::query`].
 
-use crate::adql::parser::test_utils::{
+use crate::adql::test_utils::{
     assert_invalid, assert_invalid_in, assert_unchanged, assert_unchanged_since_2_1, reprint,
 };
 use crate::adql::version::AdqlVersion;

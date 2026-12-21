@@ -1,22 +1,17 @@
 //! Unit tests of [`crate::adql::context`].
 
 use super::*;
-use crate::adql::AdqlFeatures;
-use crate::adql::{AdqlLimits, AdqlVersion, FunctionPrefix, register_adql};
+use crate::adql::test_utils::options;
+use crate::adql::{AdqlFeatures, AdqlVersion, FunctionPrefix, register_adql};
 use datafusion::arrow::array::{AsArray, Float64Array, Int64Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::Int64Type;
 use datafusion::common::{DataFusionError, SchemaError};
 use std::sync::Arc;
 
+/// Without prefixes of user defined functions, so there are only functions of the standard.
 const OPTIONS: AdqlOptions = AdqlOptions {
-    version: AdqlVersion::V2_1,
-    features: AdqlFeatures::ALL,
     function_prefixes: &[],
-    limits: AdqlLimits {
-        // The default recursion limit of DataFusion's SQL parser
-        max_nesting: 51,
-        max_operations: 100,
-    },
+    ..options(AdqlVersion::V2_1)
 };
 
 /// Planning error caused by a missing table or column

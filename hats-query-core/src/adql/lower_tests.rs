@@ -1,22 +1,12 @@
 //! Unit tests of [`crate::adql::lower`].
 
 use super::*;
-use crate::adql::AdqlFeatures;
+use crate::adql::AdqlVersion;
 use crate::adql::parser::parse_adql;
-use crate::adql::{AdqlLimits, AdqlOptions, AdqlVersion};
-
-const OPTIONS: AdqlOptions = AdqlOptions {
-    version: AdqlVersion::V2_1,
-    features: AdqlFeatures::ALL,
-    function_prefixes: &[],
-    limits: AdqlLimits {
-        max_nesting: 51,
-        max_operations: 100,
-    },
-};
+use crate::adql::test_utils::options;
 
 fn lowered(query: &str) -> Result<String, ParserError> {
-    let mut query = parse_adql(query, OPTIONS)?;
+    let mut query = parse_adql(query, options(AdqlVersion::V2_1))?;
     lower(&mut query)?;
     Ok(query.to_string())
 }

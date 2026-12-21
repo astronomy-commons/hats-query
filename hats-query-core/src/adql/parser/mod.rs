@@ -35,8 +35,6 @@ mod expression;
 mod function;
 mod query;
 mod table;
-#[cfg(test)]
-mod test_utils;
 mod tokens;
 
 pub(super) use adql_parser::{error_at, parse_adql};

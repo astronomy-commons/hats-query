@@ -1,6 +1,6 @@
 //! Unit tests of [`crate::adql::parser::expression`].
 
-use crate::adql::parser::test_utils::{
+use crate::adql::test_utils::{
     assert_invalid, assert_invalid_in, assert_unchanged, assert_unchanged_since_2_1,
 };
 use crate::adql::version::AdqlVersion;
@@ -173,7 +173,7 @@ fn search_conditions() {
 #[test]
 fn not_equals() {
     assert_eq!(
-        crate::adql::parser::test_utils::reprint("SELECT a FROM t WHERE a != 1", AdqlVersion::V2_1),
+        crate::adql::test_utils::reprint("SELECT a FROM t WHERE a != 1", AdqlVersion::V2_1),
         Ok("SELECT a FROM t WHERE a <> 1".to_owned())
     );
 }

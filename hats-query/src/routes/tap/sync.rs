@@ -35,7 +35,7 @@ pub(super) async fn sync_handler(
     }
     let stream = match engine.query(params.query()).await {
         Ok(stream) => stream,
-        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
+        Err(err) => return (StatusCode::BAD_REQUEST, err.report().to_string()).into_response(),
     };
     match votable_document(stream).await {
         Ok(document) => ([(header::CONTENT_TYPE, VOTABLE_MIME)], document).into_response(),

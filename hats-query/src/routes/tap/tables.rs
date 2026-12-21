@@ -22,7 +22,7 @@ pub(super) async fn tables_handler(
     State(engine): State<Arc<Engine>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let table_set = engine.table_set().await.map_err(|err| {
-        tracing::error!("cannot load the table metadata: {err}");
+        tracing::error!("cannot load the table metadata: {}", err.report());
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let template = Tmpl {

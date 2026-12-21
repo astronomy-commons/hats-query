@@ -14,5 +14,5 @@ pub mod tap;
 #[cfg(test)]
 mod tests;
 
-pub use engine::Engine;
+pub use engine::{Engine, EngineError};
 pub use error::{CoreError, CoreErrorKind, CoreErrorReport, CoreResult};

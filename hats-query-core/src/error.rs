@@ -1,6 +1,7 @@
 //! Errors of the crate: [CoreError], what its public API returns, and [CoreErrorKind], their
 //! category.
 
+use crate::EngineError;
 use crate::arrow_votable::VoError;
 use crate::hats::HatsError;
 use crate::store::StoreError;
@@ -64,6 +65,11 @@ pub enum CoreError {
         /// The error itself.
         source: TapError,
     },
+    /// Error of the engine setting up its session, transparent.
+    Engine {
+        /// The error itself.
+        source: EngineError,
+    },
 }
 
 impl CoreError {
@@ -76,6 +82,7 @@ impl CoreError {
             Self::Hats { source } => source.kind(),
             Self::Vo { source } => source.kind(),
             Self::Tap { source } => source.kind(),
+            Self::Engine { source } => source.kind(),
         }
     }
 
@@ -248,6 +255,7 @@ impl fmt::Display for CoreError {
             Self::Hats { source } => source.fmt(f),
             Self::Vo { source } => source.fmt(f),
             Self::Tap { source } => source.fmt(f),
+            Self::Engine { source } => source.fmt(f),
         }
     }
 }
@@ -261,7 +269,14 @@ impl std::error::Error for CoreError {
             Self::Hats { source } => source.source(),
             Self::Vo { source } => source.source(),
             Self::Tap { source } => source.source(),
+            Self::Engine { source } => source.source(),
         }
+    }
+}
+
+impl From<EngineError> for CoreError {
+    fn from(source: EngineError) -> Self {
+        Self::Engine { source }
     }
 }
 

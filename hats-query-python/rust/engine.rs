@@ -50,7 +50,8 @@ impl PyEngine {
                     .map_err(|err| PyValueError::new_err(format!("table {name}: {err}")))
             })
             .collect::<PyResult<_>>()?;
-        let engine = Engine::new(mounts, tables).map_err(datafusion_error_to_py_exception)?;
+        let engine = Engine::new(mounts, tables)
+            .map_err(|err| datafusion_error_to_py_exception(err.into()))?;
         Ok(Self {
             inner: Arc::new(engine),
         })
@@ -73,7 +74,7 @@ impl PyEngine {
             engine
                 .read_bytes(&path.into())
                 .await
-                .map_err(datafusion_error_to_py_exception)
+                .map_err(|err| datafusion_error_to_py_exception(err.into()))
         })
     }
 

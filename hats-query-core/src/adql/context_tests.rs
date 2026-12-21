@@ -123,6 +123,16 @@ async fn results() {
         // Strings
         ("SELECT id FROM t WHERE name = 'it''s'", vec![3]),
         ("SELECT id FROM t WHERE name LIKE 'b'", vec![4]),
+        // ADQL has no escape character
+        (
+            r"SELECT id FROM t WHERE 'a\b' LIKE 'a\_'",
+            vec![1, 2, 3, 4, 5],
+        ),
+        (r"SELECT id FROM t WHERE 'a_' LIKE 'a\_'", vec![]),
+        (
+            r"SELECT id FROM t WHERE 'a\b' LIKE 'a' || '\' || '%' AND id = 1",
+            vec![1],
+        ),
         (
             "SELECT id FROM t WHERE name ILIKE 'b' ORDER BY id",
             vec![2, 4],

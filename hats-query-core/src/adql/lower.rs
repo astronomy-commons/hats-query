@@ -5,8 +5,9 @@
 
 use crate::adql::parser::error_at;
 use datafusion::sql::sqlparser::ast::{
-    CastKind, DataType, Expr, GroupByExpr, LimitClause, OrderByKind, Query, SetExpr, UnaryOperator,
-    Value, ValueWithSpan, VisitMut, VisitorMut,
+    CastKind, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
+    FunctionArguments, GroupByExpr, Ident, LimitClause, ObjectName, OrderByKind, Query, SetExpr,
+    UnaryOperator, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 use datafusion::sql::sqlparser::parser::ParserError;
 use std::ops::ControlFlow;
@@ -43,6 +44,65 @@ impl VisitorMut for Lowering {
             Err(err) => ControlFlow::Break(err),
         }
     }
+
+    fn post_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<ParserError> {
+        if let Expr::Like {
+            pattern,
+            escape_char: None,
+            ..
+        }
+        | Expr::ILike {
+            pattern,
+            escape_char: None,
+            ..
+        } = expr
+        {
+            escape_backslashes(pattern);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// DataFusion takes `\` in a pattern of LIKE for an escape character, but ADQL has none, so `\` is
+/// an ordinary character. It is escaped by itself.
+fn escape_backslashes(pattern: &mut Expr) {
+    const BACKSLASH: &str = "\\";
+    const ESCAPED: &str = "\\\\";
+
+    if let Expr::Value(ValueWithSpan {
+        value: Value::SingleQuotedString(string),
+        ..
+    }) = pattern
+    {
+        if string.contains(BACKSLASH) {
+            *string = string.replace(BACKSLASH, ESCAPED);
+        }
+        return;
+    }
+    let string = |value: &str| {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::value(
+            Value::SingleQuotedString(value.to_owned()),
+        )))
+    };
+    let value = std::mem::replace(pattern, Expr::value(Value::Null));
+    *pattern = Expr::Function(Function {
+        name: ObjectName::from(vec![Ident::new("replace")]),
+        uses_odbc_syntax: false,
+        parameters: FunctionArguments::None,
+        args: FunctionArguments::List(FunctionArgumentList {
+            duplicate_treatment: None,
+            args: vec![
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(value)),
+                string(BACKSLASH),
+                string(ESCAPED),
+            ],
+            clauses: vec![],
+        }),
+        within_group: vec![],
+        filter: None,
+        null_treatment: None,
+        over: None,
+    });
 }
 
 /// DataFusion takes an integer in GROUP BY for a position of a column, which SQL doesn't.

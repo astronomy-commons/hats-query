@@ -38,6 +38,27 @@ fn constants_are_not_positions() {
     }
 }
 
+/// `\` is an ordinary character in patterns of LIKE.
+#[test]
+fn backslashes_in_patterns() {
+    for (query, expected) in [
+        (
+            r"SELECT a FROM t WHERE a LIKE 'C:\d_r%' AND a NOT ILIKE '\'",
+            r"SELECT a FROM t WHERE a LIKE 'C:\\d_r%' AND a NOT ILIKE '\\'",
+        ),
+        (
+            "SELECT a FROM t WHERE a LIKE b || '%'",
+            r"SELECT a FROM t WHERE a LIKE replace(b || '%', '\', '\\')",
+        ),
+        (
+            "SELECT a FROM t WHERE a LIKE 'a%' OR a IN (SELECT a FROM u WHERE a LIKE b)",
+            r"SELECT a FROM t WHERE a LIKE 'a%' OR a IN (SELECT a FROM u WHERE a LIKE replace(b, '\', '\\'))",
+        ),
+    ] {
+        assert_eq!(lowered(query).as_deref(), Ok(expected));
+    }
+}
+
 #[test]
 fn row_counts() {
     let max = i64::MAX;

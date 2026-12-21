@@ -1,7 +1,7 @@
 use crate::adql::delimit_if_needed;
-use crate::arrow_votable::{ArrowFieldVoExt as _, VoConversionError};
+use crate::arrow_votable::{ArrowFieldVoExt as _, VoError};
 use datafusion::arrow::datatypes::{FieldRef, Fields, Schema, SchemaRef};
-use datafusion::common::{DataFusionError, Result as DFResult};
+use datafusion::common::Result as DFResult;
 use std::borrow::Cow;
 use std::sync::Arc;
 use votable::desc::Description;
@@ -55,7 +55,7 @@ impl ColumnMetadata {
     pub(crate) fn new(arrow: FieldRef) -> DFResult<Self> {
         let vo = match VoColumnMetadata::new(&arrow) {
             Ok(vo) => Some(vo),
-            Err(DataFusionError::External(err)) if err.is::<VoConversionError>() => {
+            Err(VoError::Conversion { .. }) => {
                 tracing::warn!(
                     "Column '{}' of type {} has no VOTable type, it is not listed in TAP_SCHEMA \
                     and VOSI tables",
@@ -65,7 +65,7 @@ impl ColumnMetadata {
                 None
             }
             // With the column name attached by vo_field
-            Err(err) => return Err(err),
+            Err(err) => return Err(err.into()),
         };
         Ok(Self { arrow, vo })
     }
@@ -87,7 +87,7 @@ impl VoColumnMetadata {
     ///
     /// Returns an error for types which can't be represented in VOTable, see
     /// [crate::arrow_votable::ArrowFieldVoExt::vo_field].
-    fn new(arrow: &FieldRef) -> DFResult<Self> {
+    fn new(arrow: &FieldRef) -> Result<Self, VoError> {
         Ok(Self {
             field: arrow.vo_field()?,
             indexed: false,

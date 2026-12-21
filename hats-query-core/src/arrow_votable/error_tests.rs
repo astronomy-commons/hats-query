@@ -4,10 +4,7 @@ use super::*;
 use datafusion::arrow::datatypes::TimeUnit;
 
 fn message(kind: VoConversionErrorKind, column: &str) -> String {
-    match with_column(kind.into(), column) {
-        DataFusionError::External(error) => error.to_string(),
-        other => panic!("Not external: {other:?}"),
-    }
+    VoError::from(kind).with_column(column).to_string()
 }
 
 #[test]
@@ -71,16 +68,28 @@ fn messages() {
 
 #[test]
 fn column_attached_once() {
-    let error = with_column(
-        with_column(VoConversionErrorKind::LongOverflow(1).into(), "inner"),
-        "outer",
-    );
+    let error = VoError::from(VoConversionErrorKind::LongOverflow(1))
+        .with_column("inner")
+        .with_column("outer");
     assert!(error.to_string().contains("Column 'inner'"), "{error}");
+    assert_eq!(error.kind(), CoreErrorKind::InvalidInput);
 }
 
 #[test]
 fn other_errors_get_context() {
-    let error = with_column(DataFusionError::Internal("oops".into()), "x");
-    assert!(matches!(error, DataFusionError::Context(..)), "{error:?}");
-    assert!(error.to_string().contains("Column 'x'"), "{error}");
+    let error = NegativeFixedSizeSnafu { size: -1 }.build().with_column("x");
+    assert!(matches!(error, VoError::Column { .. }), "{error:?}");
+    assert_eq!(
+        CoreError::from(error).report().to_string(),
+        "Column 'x': Negative fixed array size -1"
+    );
+}
+
+#[test]
+fn array_element_overflow() {
+    let error = VoError::from(VoConversionErrorKind::LongOverflow(1)).in_array_element();
+    assert!(
+        error.to_string().contains("has an array element 1"),
+        "{error}"
+    );
 }

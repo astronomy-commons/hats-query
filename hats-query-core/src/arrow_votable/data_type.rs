@@ -1,6 +1,9 @@
-use crate::arrow_votable::error::VoConversionErrorKind;
+use crate::arrow_votable::VoError;
+use crate::arrow_votable::error::{
+    NegativeFixedSizeSnafu, NotStorageSnafu, VoConversionErrorKind, VoResult,
+};
 use datafusion::arrow::datatypes::{DataType as ArrowDataType, Field as ArrowField, FieldRef};
-use datafusion::common::{DataFusionError, Result as DFResult};
+use snafu::OptionExt as _;
 use std::sync::Arc;
 use votable::datatype::Datatype;
 use votable::field::ArraySize;
@@ -27,10 +30,10 @@ pub(super) trait ArrowDataTypeVoExt {
     /// Arrays are supported only as one-dimensional lists of numeric or boolean values.
     /// Returns an error for types which can't be represented in VOTable, for example structs,
     /// nested lists, or lists of strings.
-    fn storage_type(&self) -> DFResult<ArrowDataType>;
+    fn storage_type(&self) -> VoResult<ArrowDataType>;
 
     /// Returns the VOTable datatype and arraysize the values of this type are serialized as.
-    fn vo_datatype(&self) -> DFResult<(Datatype, Option<ArraySize>)>;
+    fn vo_datatype(&self) -> VoResult<(Datatype, Option<ArraySize>)>;
 
     /// Returns the DALI xtype of this type, see DALI 1.1, Section 3.3.
     ///
@@ -47,7 +50,7 @@ pub(super) trait ArrowDataTypeVoExt {
 }
 
 impl ArrowDataTypeVoExt for ArrowDataType {
-    fn storage_type(&self) -> DFResult<ArrowDataType> {
+    fn storage_type(&self) -> VoResult<ArrowDataType> {
         let storage = match self {
             ArrowDataType::Boolean
             | ArrowDataType::UInt8
@@ -89,7 +92,7 @@ impl ArrowDataTypeVoExt for ArrowDataType {
         Ok(storage)
     }
 
-    fn vo_datatype(&self) -> DFResult<(Datatype, Option<ArraySize>)> {
+    fn vo_datatype(&self) -> VoResult<(Datatype, Option<ArraySize>)> {
         let storage = self.storage_type()?;
         if let Some(datatype) = primitive_vo_datatype(&storage) {
             return Ok((datatype, None));
@@ -107,7 +110,7 @@ impl ArrowDataTypeVoExt for ArrowDataType {
             ArrowDataType::FixedSizeList(item, n) => {
                 (element_vo_datatype(item)?, Some(fixed_size(*n)?))
             }
-            _ => return Err(not_storage(&storage)),
+            _ => return NotStorageSnafu { data_type: storage }.fail(),
         };
         Ok(vo_datatype)
     }
@@ -169,25 +172,21 @@ fn primitive_vo_datatype(storage: &ArrowDataType) -> Option<Datatype> {
 }
 
 /// Returns the VOTable datatype of a list element of a storage type.
-fn element_vo_datatype(item: &ArrowField) -> DFResult<Datatype> {
-    primitive_vo_datatype(item.data_type()).ok_or_else(|| not_storage(item.data_type()))
+fn element_vo_datatype(item: &ArrowField) -> VoResult<Datatype> {
+    primitive_vo_datatype(item.data_type()).context(NotStorageSnafu {
+        data_type: item.data_type().clone(),
+    })
 }
 
-fn fixed_size(n: i32) -> DFResult<ArraySize> {
-    u32::try_from(n)
-        .map(ArraySize::new_fixed_1d)
-        .map_err(|_| DataFusionError::Internal(format!("Negative fixed array size {n}")))
+fn fixed_size(n: i32) -> VoResult<ArraySize> {
+    let size = u32::try_from(n)
+        .ok()
+        .context(NegativeFixedSizeSnafu { size: n })?;
+    Ok(ArraySize::new_fixed_1d(size))
 }
 
-fn unsupported(data_type: &ArrowDataType) -> DataFusionError {
+fn unsupported(data_type: &ArrowDataType) -> VoError {
     VoConversionErrorKind::UnsupportedType(data_type.clone()).into()
-}
-
-/// Error for a type which is expected to be a [ArrowDataTypeVoExt::storage_type], but isn't.
-pub(super) fn not_storage(data_type: &ArrowDataType) -> DataFusionError {
-    DataFusionError::Internal(format!(
-        "Arrow type {data_type} is not a VOTable storage type"
-    ))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Errors of the crate: [CoreError], what its public API returns, and [CoreErrorKind], their
 //! category.
 
+use crate::arrow_votable::VoError;
 use crate::hats::HatsError;
 use crate::store::StoreError;
 use datafusion::arrow::error::ArrowError;
@@ -52,6 +53,11 @@ pub enum CoreError {
         /// The error itself.
         source: HatsError,
     },
+    /// Error of the conversion to VOTable, transparent.
+    Vo {
+        /// The error itself.
+        source: VoError,
+    },
 }
 
 impl CoreError {
@@ -62,6 +68,7 @@ impl CoreError {
             Self::DataFusion { source, .. } => datafusion_kind(source),
             Self::Store { source } => source.kind(),
             Self::Hats { source } => source.kind(),
+            Self::Vo { source } => source.kind(),
         }
     }
 
@@ -232,6 +239,7 @@ impl fmt::Display for CoreError {
             Self::DataFusion { source, .. } => source.fmt(f),
             Self::Store { source } => source.fmt(f),
             Self::Hats { source } => source.fmt(f),
+            Self::Vo { source } => source.fmt(f),
         }
     }
 }
@@ -243,7 +251,14 @@ impl std::error::Error for CoreError {
             Self::DataFusion { .. } => None,
             Self::Store { source } => source.source(),
             Self::Hats { source } => source.source(),
+            Self::Vo { source } => source.source(),
         }
+    }
+}
+
+impl From<VoError> for CoreError {
+    fn from(source: VoError) -> Self {
+        Self::Vo { source }
     }
 }
 

@@ -1,8 +1,9 @@
 //! Unit tests of [`crate::adql::parser::adql_parser`].
 
 use super::*;
+use crate::adql::options::AdqlLimits;
 use crate::adql::parser::test_utils::{
-    RECURSION_LIMIT, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
+    LIMITS, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
 };
 use crate::tests::lyonetia::{check_case, get_all_test_cases, test_report};
 
@@ -12,7 +13,7 @@ fn lyonetia_grammar() {
     let results = get_all_test_cases()
         .into_iter()
         .map(|case| {
-            let result = parse_adql(&case.query, options(AdqlVersion::V2_1), RECURSION_LIMIT);
+            let result = parse_adql(&case.query, options(case.version));
             check_case(case, result)
         })
         .collect();
@@ -55,7 +56,7 @@ fn not_reserved_words() {
             &format!("SELECT {word}.{word} AS {word} FROM {word} AS {word}"),
             &format!("SELECT ivo_{word}({word}) FROM t ORDER BY {word}"),
         ]);
-        for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+        for &version in AdqlVersion::ALL {
             assert_eq!(
                 reprint(&format!("SELECT a {word} FROM b {word}"), version),
                 Ok(format!("SELECT a AS {word} FROM b {word}"))
@@ -228,10 +229,17 @@ fn error_location() {
 
 #[test]
 fn recursion_limit() {
+    let nesting = |max_nesting| AdqlOptions {
+        limits: AdqlLimits {
+            max_nesting,
+            ..LIMITS
+        },
+        ..options(AdqlVersion::V2_1)
+    };
     let query = "SELECT ((a)) FROM t";
-    assert!(parse_adql(query, options(AdqlVersion::V2_1), 2).is_ok());
+    assert!(parse_adql(query, nesting(2)).is_ok());
     assert_eq!(
-        parse_adql(query, options(AdqlVersion::V2_1), 1),
+        parse_adql(query, nesting(1)),
         Err(ParserError::RecursionLimitExceeded)
     );
 }
@@ -239,7 +247,7 @@ fn recursion_limit() {
 /// Queries nested as deep as allowed are parsed without a stack overflow.
 #[test]
 fn nesting_within_limit() {
-    const N: usize = RECURSION_LIMIT;
+    const N: usize = LIMITS.max_nesting;
     for query in [
         format!("SELECT {}1{} FROM t", "(".repeat(N), ")".repeat(N)),
         format!("SELECT {}1{} FROM t", "ABS(".repeat(N), ")".repeat(N)),
@@ -259,7 +267,7 @@ fn nesting_within_limit() {
             ") AS q".repeat(N)
         ),
     ] {
-        if let Err(err) = parse_adql(&query, options(AdqlVersion::V2_1), RECURSION_LIMIT) {
+        if let Err(err) = parse_adql(&query, options(AdqlVersion::V2_1)) {
             panic!("{query}: {err}");
         }
     }
@@ -281,8 +289,8 @@ fn long_chains() {
         ("SELECT a FROM t {}", ", t ", 1),
     ] {
         let chain = |n| query.replace("{}", &operation.repeat(n));
-        let limit = (MAX_OPERATIONS - 1) / n_per_link;
-        let result = parse_adql(&chain(limit), options(AdqlVersion::V2_1), RECURSION_LIMIT);
+        let limit = (LIMITS.max_operations - 1) / n_per_link;
+        let result = parse_adql(&chain(limit), options(AdqlVersion::V2_1));
         assert!(result.is_ok(), "{query}, {operation}: {result:?}");
         // Much longer ones must not overflow the stack
         for n in [limit + 1, 30_000] {
@@ -295,8 +303,8 @@ fn long_chains() {
 /// test take minutes.
 #[test]
 fn long_whitespace() {
-    const N: usize = RECURSION_LIMIT;
+    const N: usize = LIMITS.max_nesting;
     let open = format!("({}", " ".repeat(10_000));
     let query = format!("SELECT {}1{} FROM t", open.repeat(N), ")".repeat(N));
-    parse_adql(&query, options(AdqlVersion::V2_1), RECURSION_LIMIT).unwrap();
+    parse_adql(&query, options(AdqlVersion::V2_1)).unwrap();
 }

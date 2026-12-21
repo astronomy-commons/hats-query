@@ -1,11 +1,21 @@
 //! Unit tests of [`crate::adql::context`].
 
 use super::*;
-use crate::adql::{AdqlVersion, FunctionPrefix, register_adql};
+use crate::adql::{AdqlLimits, AdqlVersion, FunctionPrefix, register_adql};
 use datafusion::arrow::array::{AsArray, Float64Array, Int64Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::Int64Type;
 use datafusion::common::{DataFusionError, SchemaError};
 use std::sync::Arc;
+
+const OPTIONS: AdqlOptions = AdqlOptions {
+    version: AdqlVersion::V2_1,
+    function_prefixes: &[],
+    limits: AdqlLimits {
+        // The default recursion limit of DataFusion's SQL parser
+        max_nesting: 51,
+        max_operations: 100,
+    },
+};
 
 /// Planning error caused by a missing table or column
 fn is_unknown_name_error(err: &DataFusionError) -> bool {
@@ -58,7 +68,7 @@ fn context() -> SessionContext {
 
 /// Runs the query, returns its first column, which must be integer.
 async fn run(query: &str) -> Vec<i64> {
-    let batches = async { context().adql(query).await?.collect().await }
+    let batches = async { context().adql(query, OPTIONS).await?.collect().await }
         .await
         .unwrap_or_else(|err| panic!("{query}: {err}"));
     batches
@@ -235,7 +245,7 @@ async fn case_sensitive() {
         "SELECT Mag FROM t",
         r#"SELECT id FROM "T""#,
     ] {
-        let err = context().adql(query).await.unwrap_err();
+        let err = context().adql(query, OPTIONS).await.unwrap_err();
         assert!(is_unknown_name_error(&err), "{query}: {err}");
     }
 }
@@ -244,26 +254,31 @@ async fn case_sensitive() {
 #[tokio::test]
 async fn not_implemented_function() {
     let query = "SELECT id FROM t WHERE 1 = CONTAINS(POINT(x, x), CIRCLE(1, 2, 3))";
-    let err = context().adql(query).await.unwrap_err().to_string();
+    let err = context()
+        .adql(query, OPTIONS)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("Invalid function"), "{err}");
 }
 
-/// Only functions of the standard are available by default, but not ones of DataFusion.
+/// Only functions of the standard are available without prefixes, but not ones of DataFusion.
 #[tokio::test]
 async fn function_prefixes() {
     let ctx = context();
     for function in ["concat(name, name)", "median(x)", "ivo_unknown(id)"] {
         let query = format!("SELECT {function} FROM t");
-        let err = ctx.adql(&query).await.unwrap_err().to_string();
+        let err = ctx.adql(&query, OPTIONS).await.unwrap_err().to_string();
         assert!(err.contains("is not a function of ADQL"), "{query}: {err}");
     }
 
-    const OPTIONS: AdqlOptions = AdqlOptions {
-        version: AdqlVersion::V2_1,
-        function_prefixes: &[FunctionPrefix::new("ivo_").unwrap()],
+    const PREFIXES: &[FunctionPrefix] = &[FunctionPrefix::new("ivo_").unwrap()];
+    let options = AdqlOptions {
+        function_prefixes: PREFIXES,
+        ..OPTIONS
     };
     let query = "SELECT ivo_unknown(id) FROM t";
-    let err = ctx.adql_with_options(query, OPTIONS).await.unwrap_err();
+    let err = ctx.adql(query, options).await.unwrap_err();
     assert!(err.to_string().contains("Invalid function"), "{err}");
 }
 
@@ -271,13 +286,13 @@ async fn function_prefixes() {
 async fn version() {
     let ctx = context();
     let query = "SELECT id AS offset FROM t";
-    assert!(ctx.adql(query).await.is_err());
+    assert!(ctx.adql(query, OPTIONS).await.is_err());
     assert!(
-        ctx.adql_with_options(
+        ctx.adql(
             query,
             AdqlOptions {
                 version: AdqlVersion::V2_0,
-                ..Default::default()
+                ..OPTIONS
             }
         )
         .await
@@ -304,7 +319,11 @@ async fn deep_nesting() {
         "SELECT 1 FROM t WHERE id IN (".repeat(N),
         "SELECT 1 FROM (".repeat(N),
     ] {
-        let err = context().adql(&query).await.unwrap_err().to_string();
+        let err = context()
+            .adql(&query, OPTIONS)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("RecursionLimitExceeded"),
             "{}...: {err}",

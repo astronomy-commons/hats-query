@@ -67,7 +67,7 @@ impl AdqlParser {
 
     /// `<table_reference>` which is not a join, unless it is in parentheses
     fn parse_table_factor(&mut self) -> Result<TableFactor> {
-        self.count_operation()?;
+        self.count_table()?;
         if self.tokens.peek().token != Token::LParen {
             return self.parse_table();
         }

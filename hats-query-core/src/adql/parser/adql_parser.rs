@@ -13,33 +13,19 @@ use recursive::recursive;
 /// Catalog, schema and table.
 pub(super) const MAX_TABLE_NAME_PARTS: usize = 3;
 
-/// The maximum total number of tables and operators joining expressions or queries in chains.
-///
-/// Chains like `a + b + c` or `a JOIN b JOIN c` are not nested in the query, but are nested in its
-/// syntax tree and in its plan, so a too long one overflows the stack of the planner, or even of
-/// the destructor of the tree. In release builds DataFusion overflows the 2 MiB stack of a Tokio
-/// worker at some length between 1,000 and 2,000, the limit is far below that.
-pub(super) const MAX_OPERATIONS: usize = 100;
-
 pub(super) type Result<T> = std::result::Result<T, ParserError>;
 
 /// Parses a single ADQL query.
 ///
-/// `recursion_limit` is the maximum nesting of parentheses, including ones of subqueries and
-/// functions.
-///
 /// TOP is returned as LIMIT, which has the same meaning, but is supported by DataFusion.
-pub(in crate::adql) fn parse_adql(
-    query: &str,
-    options: AdqlOptions,
-    recursion_limit: usize,
-) -> Result<Query> {
+pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Query> {
     let mut parser = AdqlParser {
         tokens: Tokens::new(query)?,
         version: options.version,
         function_prefixes: options.function_prefixes,
-        remaining_depth: recursion_limit,
-        remaining_operations: MAX_OPERATIONS,
+        max_operations: options.limits.max_operations,
+        remaining_depth: options.limits.max_nesting,
+        remaining_operations: options.limits.max_operations,
     };
     let query = parser.parse_query_specification()?;
     parser.expect_end()?;
@@ -69,9 +55,11 @@ pub(super) struct AdqlParser {
     pub(super) version: AdqlVersion,
     /// Prefixes of user defined functions
     pub(super) function_prefixes: &'static [FunctionPrefix],
+    /// See [`AdqlLimits::max_operations`](crate::adql::AdqlLimits::max_operations)
+    max_operations: usize,
     /// How many more levels of nesting are allowed
     pub(super) remaining_depth: usize,
-    /// How many more tables and operators are allowed, see [`MAX_OPERATIONS`]
+    /// How many more tables and operators are allowed
     remaining_operations: usize,
 }
 
@@ -143,11 +131,49 @@ impl AdqlParser {
         Ok(result)
     }
 
-    /// Must be called for each link of a chain, see [`MAX_OPERATIONS`].
-    pub(super) fn count_operation(&mut self) -> Result<()> {
+    /// `<first> { <operator> <operand> }`, joined from the left by `combine`.
+    ///
+    /// `operator` consumes an operator if it is the next one. Every operator is counted, see
+    /// [`AdqlLimits::max_operations`](crate::adql::AdqlLimits::max_operations), so chains must be
+    /// parsed by this.
+    pub(super) fn chain<T, Op>(
+        &mut self,
+        first: T,
+        mut operator: impl FnMut(&mut Self) -> Result<Option<Op>>,
+        mut operand: impl FnMut(&mut Self) -> Result<T>,
+        mut combine: impl FnMut(T, Op, T) -> Result<T>,
+    ) -> Result<T> {
+        let mut left = first;
+        while let Some(op) = operator(self)? {
+            self.count_operation()?;
+            let right = operand(self)?;
+            left = combine(left, op, right)?;
+        }
+        Ok(left)
+    }
+
+    /// Consumes the next token if `operator` returns something for it.
+    pub(super) fn consume_operator<Op>(
+        &mut self,
+        operator: impl FnOnce(&Token) -> Option<Op>,
+    ) -> Option<Op> {
+        let op = operator(&self.tokens.peek().token)?;
+        self.tokens.advance();
+        Some(op)
+    }
+
+    /// Must be called for each table, they are counted with operators.
+    pub(super) fn count_table(&mut self) -> Result<()> {
+        self.count_operation()
+    }
+
+    fn count_operation(&mut self) -> Result<()> {
         self.remaining_operations = self.remaining_operations.checked_sub(1).ok_or_else(|| {
             error_at(
-                format!("The query has more than {MAX_OPERATIONS} operators and tables"),
+                format!(
+                    "The query has more than {} operators and tables",
+                    self.max_operations
+                ),
                 self.tokens.location(),
             )
         })?;

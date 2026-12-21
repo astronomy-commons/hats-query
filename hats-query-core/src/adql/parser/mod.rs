@@ -28,7 +28,7 @@
 //! - NULL as the coordinate system of a geometry, from Lyonetia.
 //! - A semicolon at the end of the query.
 //!
-//! The size of a query is limited, see [`MAX_OPERATIONS`](adql_parser::MAX_OPERATIONS) and [`parse_adql`].
+//! The size of a query is limited, see [`AdqlLimits`](crate::adql::AdqlLimits).
 
 mod adql_parser;
 mod expression;

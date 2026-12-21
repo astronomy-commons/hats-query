@@ -4,15 +4,32 @@ use super::dialect::{is_identifier_part, is_identifier_start};
 use super::version::AdqlVersion;
 
 /// What is allowed in ADQL queries.
-#[derive(Debug, Clone, Copy, Default)]
+///
+/// There are no defaults, the service decides what it allows.
+#[derive(Debug, Clone, Copy)]
 pub struct AdqlOptions {
     pub version: AdqlVersion,
-    /// Prefixes of user defined functions, none by default, so there are no such functions.
+    /// Prefixes of user defined functions, if it is empty, there are no such functions.
     ///
     /// By the standard their names SHOULD have a prefix, so a function which is neither defined by
     /// the standard nor has one of these prefixes is an error. It also means that DataFusion's own
     /// functions, which are not a part of ADQL, can't be called.
     pub function_prefixes: &'static [FunctionPrefix],
+    pub limits: AdqlLimits,
+}
+
+/// Limits of the size of ADQL queries, which keep the parser and the planner within their stacks.
+#[derive(Debug, Clone, Copy)]
+pub struct AdqlLimits {
+    /// The maximum nesting of parentheses, including ones of subqueries and functions.
+    pub max_nesting: usize,
+    /// The maximum total number of tables and operators joining expressions or queries in chains.
+    ///
+    /// Chains like `a + b + c` or `a JOIN b JOIN c` are not nested in the query, but are nested in
+    /// its syntax tree and in its plan, so a too long one overflows the stack of the planner, or
+    /// even of the destructor of the tree. In release builds DataFusion overflows the 2 MiB stack
+    /// of a Tokio worker at some length between 1,000 and 2,000.
+    pub max_operations: usize,
 }
 
 /// The prefix of user defined functions, it names the institute or project which created them.

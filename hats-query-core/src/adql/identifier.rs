@@ -313,7 +313,8 @@ pub(crate) fn schema_of(table_name: &str) -> DFResult<String> {
         })
 }
 
-/// Whether `name` can be written in ADQL queries without double quotes, in any letter case.
+/// Whether `name` can be written in ADQL queries without double quotes, in any letter case and in
+/// any version of ADQL.
 ///
 /// See ADQL 2.1 Section 2.1.5: a regular identifier starts with a Latin letter, has only Latin
 /// letters, digits and underscores, and is not a reserved keyword.
@@ -323,7 +324,9 @@ pub(crate) fn is_regular_identifier(name: &str) -> bool {
         .copied()
         .is_some_and(is_identifier_start)
         && name.bytes().all(is_identifier_part)
-        && !is_reserved_keyword(name, AdqlVersion::default())
+        && !AdqlVersion::ALL
+            .iter()
+            .any(|&version| is_reserved_keyword(name, version))
 }
 
 /// Whether `name` is a reserved keyword in the given version of ADQL, in any letter case.

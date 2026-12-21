@@ -1,5 +1,6 @@
 //! ADQL test queries from the Lyonetia XML files.
 
+use crate::adql::AdqlVersion;
 use datafusion::sql::sqlparser::parser::ParserError;
 use roxmltree::Document;
 use std::path::{Path, PathBuf};
@@ -9,8 +10,7 @@ pub(crate) struct TestCase {
     pub(crate) query: String,
     #[allow(dead_code)] // Used in test report via Debug
     description: String,
-    #[allow(dead_code)] // Used in test report via Debug
-    version: String,
+    pub(crate) version: AdqlVersion,
     pub(crate) valid: bool,
 }
 
@@ -65,10 +65,14 @@ fn get_test_cases(path: &Path) -> Vec<TestCase> {
                 .expect("Missing adql text")
                 .trim()
                 .to_string();
-            let version = adql_node
+            let version = match adql_node
                 .attribute("version")
                 .expect("Missing version attribute")
-                .to_string();
+            {
+                "adql-2.0" => AdqlVersion::V2_0,
+                "adql-2.1" => AdqlVersion::V2_1,
+                other => panic!("Invalid version attribute value: {other}"),
+            };
             let valid = match adql_node
                 .attribute("valid")
                 .expect("Missing valid attribute")

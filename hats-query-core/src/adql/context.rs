@@ -14,8 +14,7 @@ async fn adql_query_to_plan(
     options: AdqlOptions,
 ) -> DFResult<LogicalPlan> {
     let state = session_context.state();
-    let recursion_limit = state.config_options().sql_parser.recursion_limit.get();
-    let query = parse_adql(query, options, recursion_limit)?;
+    let query = parse_adql(query, options)?;
     let statement = Statement::Statement(Box::new(SqlStatement::Query(Box::new(query))));
     let plan = state.statement_to_plan(statement).await?;
     // The ADQL grammar has nothing but queries, this is an additional safety check
@@ -32,13 +31,8 @@ async fn adql_query_to_plan(
 /// DataFusion's own SQL parser can't be replaced, so we parse ADQL ourselves and pass the syntax
 /// tree to DataFusion's planner.
 pub trait AdqlContext {
-    /// Creates a DataFrame for the query with the default options.
-    fn adql(&self, query: &str) -> impl Future<Output = DFResult<DataFrame>> + Send {
-        self.adql_with_options(query, AdqlOptions::default())
-    }
-
-    /// Creates a DataFrame for the query with the given options.
-    fn adql_with_options(
+    /// Creates a DataFrame for the query.
+    fn adql(
         &self,
         query: &str,
         options: AdqlOptions,
@@ -46,7 +40,7 @@ pub trait AdqlContext {
 }
 
 impl AdqlContext for SessionContext {
-    async fn adql_with_options(&self, query: &str, options: AdqlOptions) -> DFResult<DataFrame> {
+    async fn adql(&self, query: &str, options: AdqlOptions) -> DFResult<DataFrame> {
         let plan = adql_query_to_plan(self, query, options).await?;
         self.execute_logical_plan(plan).await
     }

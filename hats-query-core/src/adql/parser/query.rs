@@ -126,45 +126,55 @@ impl AdqlParser {
 
     /// `<query_set_expression>`
     fn parse_query_set_expression(&mut self, first: Option<SetOperand>) -> Result<SetOperand> {
-        let mut left = self.parse_query_set_term(first)?;
-        loop {
-            let op = if self.consume_set_operator(Keyword::UNION)? {
-                SetOperator::Union
-            } else if self.consume_set_operator(Keyword::EXCEPT)? {
-                SetOperator::Except
-            } else {
-                return Ok(left);
-            };
-            let set_quantifier = self.parse_set_quantifier();
-            let right = self.parse_query_set_term(None)?;
-            left = set_operation(left, op, set_quantifier, right);
-        }
+        let first = self.parse_query_set_term(first)?;
+        self.chain(
+            first,
+            |parser| {
+                let op = if parser.consume_set_operator(Keyword::UNION)? {
+                    SetOperator::Union
+                } else if parser.consume_set_operator(Keyword::EXCEPT)? {
+                    SetOperator::Except
+                } else {
+                    return Ok(None);
+                };
+                Ok(Some((op, parser.parse_set_quantifier())))
+            },
+            |parser| parser.parse_query_set_term(None),
+            |left, (op, set_quantifier), right| Ok(set_operation(left, op, set_quantifier, right)),
+        )
     }
 
     /// `<query_set_term>`, INTERSECT is evaluated before UNION and EXCEPT
     fn parse_query_set_term(&mut self, first: Option<SetOperand>) -> Result<SetOperand> {
-        let mut left = match first {
+        let left = match first {
             Some(operand) => operand,
             None => self.parse_query_set_primary()?,
         };
         if let SetOperand::Parenthesized(_, location) = left {
             self.require(AdqlVersion::V2_1, "A query in parentheses", location)?;
         }
-        while self.consume_set_operator(Keyword::INTERSECT)? {
-            let set_quantifier = self.parse_set_quantifier();
-            let right = self.parse_query_set_primary()?;
-            left = set_operation(left, SetOperator::Intersect, set_quantifier, right);
-        }
-        Ok(left)
+        self.chain(
+            left,
+            |parser| {
+                Ok(parser
+                    .consume_set_operator(Keyword::INTERSECT)?
+                    .then(|| parser.parse_set_quantifier()))
+            },
+            Self::parse_query_set_primary,
+            |left, set_quantifier, right| {
+                Ok(set_operation(
+                    left,
+                    SetOperator::Intersect,
+                    set_quantifier,
+                    right,
+                ))
+            },
+        )
     }
 
     /// Consumes the next token if it is the given set operator, returns whether it is.
     fn consume_set_operator(&mut self, keyword: Keyword) -> Result<bool> {
-        let consumed = self.consume_keyword_since(AdqlVersion::V2_1, keyword)?;
-        if consumed {
-            self.count_operation()?;
-        }
-        Ok(consumed)
+        self.consume_keyword_since(AdqlVersion::V2_1, keyword)
     }
 
     /// `[ ALL ]` after a set operator

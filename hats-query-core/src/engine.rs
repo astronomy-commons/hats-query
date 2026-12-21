@@ -1,6 +1,6 @@
 //! The query engine over the mounted HATS catalogs.
 
-use crate::adql::{AdqlContext as _, register_adql};
+use crate::adql::{AdqlContext as _, AdqlLimits, AdqlOptions, AdqlVersion, register_adql};
 use crate::configuration::{MountConfig, TapTableConfig};
 use crate::hats::HatsTableProvider;
 use crate::store::{Location, Storage};
@@ -15,6 +15,17 @@ use datafusion::object_store::path::Path;
 use datafusion::prelude::SessionContext;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
+
+/// What is allowed in ADQL queries, the same as before the options existed.
+const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
+    version: AdqlVersion::V2_1,
+    function_prefixes: &[],
+    limits: AdqlLimits {
+        // The default recursion limit of DataFusion's SQL parser
+        max_nesting: 51,
+        max_operations: 100,
+    },
+};
 
 /// A query engine reading from the virtual file system.
 pub struct Engine {
@@ -57,7 +68,12 @@ impl Engine {
 
     /// Plans an ADQL query, returns the stream of its results.
     pub async fn query(&self, adql: &str) -> DFResult<SendableRecordBatchStream> {
-        self.ctx().await?.adql(adql).await?.execute_stream().await
+        self.ctx()
+            .await?
+            .adql(adql, ADQL_OPTIONS)
+            .await?
+            .execute_stream()
+            .await
     }
 
     /// Reads the whole object at `path`, a server path inside the mounts.

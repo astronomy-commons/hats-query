@@ -1,11 +1,14 @@
 //! Helpers for tests of the parser.
 
 use super::adql_parser::{Result, parse_adql};
-use crate::adql::options::{AdqlOptions, FunctionPrefix};
+use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
 
-/// The default of DataFusion
-pub(super) const RECURSION_LIMIT: usize = 51;
+pub(super) const LIMITS: AdqlLimits = AdqlLimits {
+    // The default recursion limit of DataFusion's SQL parser
+    max_nesting: 51,
+    max_operations: 100,
+};
 
 /// Prefixes of the functions declared in Lyonetia
 const FUNCTION_PREFIXES: &[FunctionPrefix] = &[
@@ -17,18 +20,19 @@ pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
     AdqlOptions {
         version,
         function_prefixes: FUNCTION_PREFIXES,
+        limits: LIMITS,
     }
 }
 
 /// Parses the query and prints it back as SQL.
 pub(super) fn reprint(query: &str, version: AdqlVersion) -> Result<String> {
-    parse_adql(query, options(version), RECURSION_LIMIT).map(|query| query.to_string())
+    parse_adql(query, options(version)).map(|query| query.to_string())
 }
 
 /// Checks that the queries are valid in both versions and are printed back with no changes.
 pub(super) fn assert_unchanged(queries: &[&str]) {
     for query in queries {
-        for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+        for &version in AdqlVersion::ALL {
             assert_eq!(reprint(query, version).as_deref(), Ok(*query), "{version}");
         }
     }
@@ -45,7 +49,7 @@ pub(super) fn assert_unchanged_since_2_1(queries: &[&str]) {
 
 /// Checks that the queries are invalid in both versions, and the error has the given text.
 pub(super) fn assert_invalid(queries: &[(&str, &str)]) {
-    for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+    for &version in AdqlVersion::ALL {
         assert_invalid_in(version, queries);
     }
 }

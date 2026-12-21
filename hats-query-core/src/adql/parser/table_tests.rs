@@ -135,7 +135,7 @@ fn joins_as_subqueries() {
         "((SELECT * FROM a) AS x NATURAL JOIN b) JOIN c USING(id)",
         "\"select\" AS \"join\" NATURAL JOIN b",
     ] {
-        for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+        for &version in AdqlVersion::ALL {
             for predicate in ["id IN", "id NOT IN", "EXISTS", "NOT EXISTS"] {
                 assert_eq!(
                     reprint(

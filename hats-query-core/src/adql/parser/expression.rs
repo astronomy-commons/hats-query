@@ -273,24 +273,34 @@ impl AdqlParser {
 
     /// `<search_condition>` or `<value_expression>`
     fn parse_expression(&mut self) -> Result<Expression> {
-        let mut left = self.parse_boolean_term()?;
-        while self.tokens.consume_keyword(Keyword::OR) {
-            self.count_operation()?;
-            let right = self.parse_boolean_term()?;
-            left = left.join_conditions(BinaryOperator::Or, right)?;
-        }
-        Ok(left)
+        let first = self.parse_boolean_term()?;
+        self.chain(
+            first,
+            |parser| {
+                Ok(parser
+                    .tokens
+                    .consume_keyword(Keyword::OR)
+                    .then_some(BinaryOperator::Or))
+            },
+            Self::parse_boolean_term,
+            Expression::join_conditions,
+        )
     }
 
     /// `<boolean_term>` or `<value_expression>`
     fn parse_boolean_term(&mut self) -> Result<Expression> {
-        let mut left = self.parse_boolean_factor()?;
-        while self.tokens.consume_keyword(Keyword::AND) {
-            self.count_operation()?;
-            let right = self.parse_boolean_factor()?;
-            left = left.join_conditions(BinaryOperator::And, right)?;
-        }
-        Ok(left)
+        let first = self.parse_boolean_factor()?;
+        self.chain(
+            first,
+            |parser| {
+                Ok(parser
+                    .tokens
+                    .consume_keyword(Keyword::AND)
+                    .then_some(BinaryOperator::And))
+            },
+            Self::parse_boolean_factor,
+            Expression::join_conditions,
+        )
     }
 
     /// `<boolean_factor>` or `<value_expression>`
@@ -440,47 +450,54 @@ impl AdqlParser {
                 location,
             ));
         }
-        let mut left = self.parse_numeric_expression()?;
-        while self.tokens.consume(&Token::StringConcat) {
-            self.count_operation()?;
-            let string = left.into_string()?;
-            let right = self.parse_primary()?.into_string()?;
-            let expr = binary(string, BinaryOperator::StringConcat, right);
-            left = Expression::new(expr, ExpressionKind::String, location);
-        }
-        Ok(left)
+        let first = self.parse_numeric_expression()?;
+        self.chain(
+            first,
+            |parser| Ok(parser.tokens.consume(&Token::StringConcat).then_some(())),
+            Self::parse_primary,
+            |left, (), right| {
+                let expr = binary(
+                    left.into_string()?,
+                    BinaryOperator::StringConcat,
+                    right.into_string()?,
+                );
+                Ok(Expression::new(expr, ExpressionKind::String, location))
+            },
+        )
     }
 
     /// `<numeric_value_expression>` or any other primary
     fn parse_numeric_expression(&mut self) -> Result<Expression> {
-        let mut left = self.parse_term()?;
-        loop {
-            let op = match self.tokens.peek().token {
-                Token::Plus => BinaryOperator::Plus,
-                Token::Minus => BinaryOperator::Minus,
-                _ => return Ok(left),
-            };
-            self.tokens.advance();
-            self.count_operation()?;
-            let right = self.parse_term()?;
-            left = left.join_numbers(op, right)?;
-        }
+        let first = self.parse_term()?;
+        self.chain(
+            first,
+            |parser| {
+                Ok(parser.consume_operator(|token| match token {
+                    Token::Plus => Some(BinaryOperator::Plus),
+                    Token::Minus => Some(BinaryOperator::Minus),
+                    _ => None,
+                }))
+            },
+            Self::parse_term,
+            Expression::join_numbers,
+        )
     }
 
     /// `<term>` or any other primary
     fn parse_term(&mut self) -> Result<Expression> {
-        let mut left = self.parse_factor()?;
-        loop {
-            let op = match self.tokens.peek().token {
-                Token::Mul => BinaryOperator::Multiply,
-                Token::Div => BinaryOperator::Divide,
-                _ => return Ok(left),
-            };
-            self.tokens.advance();
-            self.count_operation()?;
-            let right = self.parse_factor()?;
-            left = left.join_numbers(op, right)?;
-        }
+        let first = self.parse_factor()?;
+        self.chain(
+            first,
+            |parser| {
+                Ok(parser.consume_operator(|token| match token {
+                    Token::Mul => Some(BinaryOperator::Multiply),
+                    Token::Div => Some(BinaryOperator::Divide),
+                    _ => None,
+                }))
+            },
+            Self::parse_factor,
+            Expression::join_numbers,
+        )
     }
 
     /// `<factor>` or any other primary

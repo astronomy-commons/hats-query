@@ -1956,6 +1956,7 @@ dependencies = [
  "datafusion",
  "form_urlencoded",
  "hats-query-core",
+ "snafu",
  "tokio",
  "tower-http",
  "tracing",

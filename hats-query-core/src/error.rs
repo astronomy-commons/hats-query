@@ -119,18 +119,23 @@ impl CoreError {
     }
 }
 
-/// Single-line message of a [CoreError] and its causes, "outer: inner: root".
+/// Single-line message of a [CoreError], or an error wrapping it, and its causes,
+/// "outer: inner: root".
 ///
 /// A message ending with the message of its cause, as some third-party errors give, is shown
 /// without it, so no message repeats.
-pub struct CoreErrorReport<'a>(&'a CoreError);
+pub struct CoreErrorReport<'a>(&'a (dyn std::error::Error + 'static));
+
+impl<'a> CoreErrorReport<'a> {
+    /// Report of `error`, e.g. of an error of another crate with a [CoreError] source.
+    pub fn new(error: &'a (dyn std::error::Error + 'static)) -> Self {
+        Self(error)
+    }
+}
 
 impl fmt::Display for CoreErrorReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let messages: Vec<String> =
-            std::iter::successors(Some(self.0 as &dyn std::error::Error), |error| {
-                error.source()
-            })
+        let messages: Vec<String> = std::iter::successors(Some(self.0), |error| error.source())
             .map(|error| error.to_string())
             .collect();
         let own_messages = messages.iter().enumerate().filter_map(|(i, message)| {

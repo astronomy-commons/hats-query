@@ -1,50 +1,24 @@
 //! Planning of ADQL queries with DataFusion.
-//!
-//! [`AdqlDialect`] is an sqlparser dialect used with DataFusion's SQL parser. It is a minimal
-//! implementation for now: besides identifiers, it relies on sqlparser defaults, so it still
-//! accepts non-ADQL syntax (e.g. `LIMIT`), reserves non-ADQL keywords, and doesn't support
-//! some ADQL syntax.
 
-use super::dialect::AdqlDialect;
-use super::top::TopToLimit;
-use datafusion::common::{Result as DFResult, not_impl_err, plan_err};
-use datafusion::execution::SessionState;
+use super::options::AdqlOptions;
+use super::parser::parse_adql;
+use datafusion::common::Result as DFResult;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::*;
-use datafusion::sql::parser::{DFParserBuilder, Statement};
-use datafusion::sql::sqlparser::ast::VisitMut;
-use std::ops::ControlFlow;
-
-/// Parses a single ADQL query into a statement.
-fn parse_adql(state: &SessionState, query: &str) -> DFResult<Statement> {
-    let recursion_limit = state.config_options().sql_parser.recursion_limit.get();
-    let mut statements = DFParserBuilder::new(query)
-        .with_dialect(&AdqlDialect)
-        .with_recursion_limit(recursion_limit)
-        .build()?
-        .parse_statements()?;
-    if statements.len() > 1 {
-        return not_impl_err!("Only a single ADQL query is supported");
-    }
-    let mut statement = match statements.pop_front() {
-        Some(statement) => statement,
-        None => return plan_err!("No ADQL query was provided"),
-    };
-    if let Statement::Statement(sql_statement) = &mut statement
-        && let ControlFlow::Break(err_msg) = sql_statement.visit(&mut TopToLimit)
-    {
-        return plan_err!("{err_msg}");
-    }
-    Ok(statement)
-}
+use datafusion::sql::parser::Statement;
+use datafusion::sql::sqlparser::ast::Statement as SqlStatement;
 
 async fn adql_query_to_plan(
     session_context: &SessionContext,
     query: &str,
+    options: AdqlOptions,
 ) -> DFResult<LogicalPlan> {
     let state = session_context.state();
-    let statement = parse_adql(&state, query)?;
+    let recursion_limit = state.config_options().sql_parser.recursion_limit.get();
+    let query = parse_adql(query, options, recursion_limit)?;
+    let statement = Statement::Statement(Box::new(SqlStatement::Query(Box::new(query))));
     let plan = state.statement_to_plan(statement).await?;
+    // The ADQL grammar has nothing but queries, this is an additional safety check
     SQLOptions::new()
         .with_allow_ddl(false)
         .with_allow_dml(false)
@@ -55,18 +29,25 @@ async fn adql_query_to_plan(
 
 /// ADQL counterpart of [`SessionContext::sql`]
 ///
-/// DataFusion doesn't support registering custom parser dialects, so we parse with
-/// [`AdqlDialect`] ourselves and pass the statement to DataFusion's planner.
+/// DataFusion's own SQL parser can't be replaced, so we parse ADQL ourselves and pass the syntax
+/// tree to DataFusion's planner.
 pub trait AdqlContext {
-    /// Creates a DataFrame for the ADQL query.
-    ///
-    /// Only read-only queries are allowed: DDL, DML and other statements are rejected.
-    fn adql(&self, query: &str) -> impl Future<Output = DFResult<DataFrame>> + Send;
+    /// Creates a DataFrame for the query with the default options.
+    fn adql(&self, query: &str) -> impl Future<Output = DFResult<DataFrame>> + Send {
+        self.adql_with_options(query, AdqlOptions::default())
+    }
+
+    /// Creates a DataFrame for the query with the given options.
+    fn adql_with_options(
+        &self,
+        query: &str,
+        options: AdqlOptions,
+    ) -> impl Future<Output = DFResult<DataFrame>> + Send;
 }
 
 impl AdqlContext for SessionContext {
-    async fn adql(&self, query: &str) -> DFResult<DataFrame> {
-        let plan = adql_query_to_plan(self, query).await?;
+    async fn adql_with_options(&self, query: &str, options: AdqlOptions) -> DFResult<DataFrame> {
+        let plan = adql_query_to_plan(self, query, options).await?;
         self.execute_logical_plan(plan).await
     }
 }

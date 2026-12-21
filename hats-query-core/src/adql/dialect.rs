@@ -3,6 +3,8 @@
 use datafusion::sql::sqlparser::dialect::Dialect;
 
 /// Lexical rules of ADQL for the sqlparser tokenizer.
+///
+/// It only defines how a query is split to tokens, the grammar is in [`super::parser`].
 #[derive(Debug, Default)]
 pub(super) struct AdqlDialect;
 

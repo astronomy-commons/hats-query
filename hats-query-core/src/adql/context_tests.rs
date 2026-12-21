@@ -1,236 +1,314 @@
 //! Unit tests of [`crate::adql::context`].
 
 use super::*;
+use crate::adql::{AdqlVersion, FunctionPrefix, register_adql};
+use datafusion::arrow::array::{AsArray, Float64Array, Int64Array, RecordBatch, StringArray};
+use datafusion::arrow::datatypes::Int64Type;
+use datafusion::common::{DataFusionError, SchemaError};
+use std::sync::Arc;
 
-/// Runs ADQL tests defined in the Lyonetia XML files
-mod lyonetia_xmls {
-    use super::*;
-    use crate::adql::register_adql;
-    use datafusion::common::{DataFusionError, SchemaError};
-    use futures_util::{StreamExt, stream};
-    use roxmltree::Document;
-    use std::path::{Path, PathBuf};
+/// Planning error caused by a missing table or column
+fn is_unknown_name_error(err: &DataFusionError) -> bool {
+    match err.find_root() {
+        DataFusionError::SchemaError(err, _) => {
+            matches!(**err, SchemaError::FieldNotFound { .. })
+        }
+        DataFusionError::Plan(msg) => msg.starts_with("table '") && msg.ends_with("' not found"),
+        _ => false,
+    }
+}
 
-    /// Lyonetia queries known to fail the grammar test, please update when the parser is fixed
-    /// to pass them
-    const KNOWN_TO_FAIL_GRAMMAR: &[&str] = &[
-        "select x fromy where Point('fk5', 2, 3)=x",
-        "select x from y where Point ('fk5',2,3)",
-        "SELECT distance FROM stars",
-        "SELECT * FROM t1 INNER JOIN t2",
-        "select x from y where Point('fk5',2,3)",
-        "select x from y where CIRCLE('fk5', 2, 3)=x",
-        "select x from y where POLYGON('fk5', 2, 3, 3, 0, 23, 0, 45)=x",
-        "select * FROM y WHERE CONTAINS(a,b)",
-        "SELECT id, my_undefined_function(ra, dec) AS bad FROM atable",
-        "SELECT *\n        FROM (\n          WITH alpha_subset AS (\n            SELECT *\n            FROM stars\n            WHERE mod(id, 10) = 0\n          )\n          SELECT ra, dec\n          FROM alpha_subset\n          WHERE ra > 10 AND ra < 20\n        ) AS db_stars\n          INNER JOIN TAP_UPLOAD.my_stars\n            ON 1=CONTAINS(POINT(db_stars.ra, db_stars.dec),\n                          CIRCLE(my_stars.ra, my_stars.dec, 1./60))",
-        "SELECT id FROM table1 WHERE id <= 10\nUNION\n    (\n        WITH tt AS (SELECT id FROM table1 WHERE id > 120406)\n        SELECT id FROM tt\n    )",
-        "SELECT name, CAST(123 AS NULL)\n        FROM stars",
-        "SELECT name, CAST(314 AS FLOAT)\n        FROM stars",
-        "SELECT COALESCE()\n        FROM stars",
-        "SELECT name, ra, dec\n        FROM stars\n        OFFSET -10",
-        "SELECT name, ra, dec\n        FROM stars\n        OFFSET 10.5",
-    ];
+/// Session with the table `t` of five rows, the case of its last column requires quotes:
+///
+/// | id | x   | name | Mag |
+/// |----|-----|------|-----|
+/// | 1  | 0.5 | a    | 10  |
+/// | 2  | 1.5 | B    | 20  |
+/// | 3  |     | it's | 30  |
+/// | 4  | 3.5 | b    | 40  |
+/// | 5  | 4.5 | a    | 50  |
+fn context() -> SessionContext {
+    let ctx = SessionContext::new();
+    register_adql(&ctx);
+    let batch = RecordBatch::try_from_iter([
+        ("id", Arc::new(Int64Array::from(vec![1, 2, 3, 4, 5])) as _),
+        (
+            "x",
+            Arc::new(Float64Array::from(vec![
+                Some(0.5),
+                Some(1.5),
+                None,
+                Some(3.5),
+                Some(4.5),
+            ])) as _,
+        ),
+        (
+            "name",
+            Arc::new(StringArray::from(vec!["a", "B", "it's", "b", "a"])) as _,
+        ),
+        (
+            "Mag",
+            Arc::new(Int64Array::from(vec![10, 20, 30, 40, 50])) as _,
+        ),
+    ])
+    .unwrap();
+    ctx.register_batch("t", batch).unwrap();
+    ctx
+}
 
-    /// Lyonetia queries known to fail the planning test. Currently empty, because most of the
-    /// tests fail with unknown table or columns error.
-    const KNOWN_TO_FAIL_PLANNING: &[&str] = &[];
+/// Runs the query, returns its first column, which must be integer.
+async fn run(query: &str) -> Vec<i64> {
+    let batches = async { context().adql(query).await?.collect().await }
+        .await
+        .unwrap_or_else(|err| panic!("{query}: {err}"));
+    batches
+        .iter()
+        .flat_map(|batch| {
+            batch
+                .column(0)
+                .as_primitive::<Int64Type>()
+                .values()
+                .to_vec()
+        })
+        .collect()
+}
 
-    #[derive(Debug)]
-    struct TestCase {
-        query: String,
-        #[allow(dead_code)] // Used in test report via Debug
-        description: String,
-        #[allow(dead_code)] // Used in test report via Debug
-        version: String,
-        valid: bool,
+#[tokio::test]
+async fn results() {
+    for (query, expected) in [
+        // Rows are limited after sorting and OFFSET
+        ("SELECT TOP 2 id FROM t ORDER BY id DESC", vec![5, 4]),
+        ("SELECT TOP 2 id FROM t ORDER BY id OFFSET 1", vec![2, 3]),
+        ("SELECT id FROM t ORDER BY id OFFSET 3", vec![4, 5]),
+        ("SELECT TOP 0 id FROM t", vec![]),
+        (
+            "SELECT id, x FROM t WHERE x IS NOT NULL ORDER BY 2 DESC",
+            vec![5, 4, 2, 1],
+        ),
+        (
+            "SELECT id FROM t ORDER BY MOD(id, 2), -id",
+            vec![4, 2, 5, 3, 1],
+        ),
+        // Precedence of operators
+        ("SELECT id + 2 * 3 - -1 FROM t WHERE id = 1", vec![8]),
+        ("SELECT (id + 2) * 3 FROM t WHERE id = 1", vec![9]),
+        ("SELECT 10 - 3 - 2 FROM t WHERE id = 1", vec![5]),
+        (
+            "SELECT id FROM t WHERE id = 1 OR id = 2 AND x > 100 ORDER BY id",
+            vec![1],
+        ),
+        (
+            "SELECT id FROM t WHERE (id = 1 OR id = 2) AND x > 1 ORDER BY id",
+            vec![2],
+        ),
+        (
+            "SELECT id FROM t WHERE NOT id = 1 AND NOT (id > 3) ORDER BY id",
+            vec![2, 3],
+        ),
+        (
+            "SELECT id FROM t WHERE id NOT BETWEEN 2 AND 3 AND id < 5 ORDER BY id",
+            vec![1, 4],
+        ),
+        // Strings
+        ("SELECT id FROM t WHERE name = 'it''s'", vec![3]),
+        ("SELECT id FROM t WHERE name LIKE 'b'", vec![4]),
+        (
+            "SELECT id FROM t WHERE name ILIKE 'b' ORDER BY id",
+            vec![2, 4],
+        ),
+        ("SELECT id FROM t WHERE name || name = 'BB'", vec![2]),
+        // Subqueries
+        (
+            "SELECT id FROM t WHERE id IN (SELECT TOP 2 id FROM t ORDER BY id DESC) ORDER BY id",
+            vec![4, 5],
+        ),
+        (
+            "SELECT id FROM t WHERE NOT EXISTS \
+             (SELECT * FROM t AS u WHERE u.id > t.id AND u.name = t.name) ORDER BY id",
+            vec![2, 3, 4, 5],
+        ),
+        (
+            "WITH a AS (SELECT id FROM t WHERE id > 1), b AS (SELECT TOP 2 id FROM a ORDER BY id) \
+             SELECT id FROM b ORDER BY id DESC",
+            vec![3, 2],
+        ),
+        // A join as a subquery
+        (
+            "SELECT id FROM t WHERE id IN \
+             ((SELECT id FROM t WHERE id > 2) AS a NATURAL JOIN (SELECT id FROM t WHERE id < 5) AS b) \
+             ORDER BY id",
+            vec![3, 4],
+        ),
+        (
+            "SELECT id FROM t WHERE id = 1 AND EXISTS (t AS a JOIN t AS b ON a.id = b.id + 4)",
+            vec![1],
+        ),
+        (
+            "SELECT id FROM t WHERE id = 1 AND EXISTS (t AS a JOIN t AS b ON a.id = b.id + 5)",
+            vec![],
+        ),
+        // Integers in GROUP BY are constants
+        ("SELECT COUNT(*) FROM t GROUP BY 1", vec![5]),
+        ("SELECT COUNT(*) FROM t GROUP BY -1, +7", vec![5]),
+        ("SELECT COUNT(*) FROM t WHERE id > 5 GROUP BY 1", vec![]),
+        ("SELECT COUNT(*) FROM t WHERE id > 5", vec![0]),
+        (
+            "SELECT id FROM t WHERE id < 3 ORDER BY 1.5, id DESC",
+            vec![2, 1],
+        ),
+        // INTERSECT goes first: 1 UNION (2, 3 INTERSECT 3, 4)
+        (
+            "SELECT id FROM t WHERE id = 1 UNION SELECT id FROM t WHERE id IN (2, 3) \
+             INTERSECT SELECT id FROM t WHERE id IN (3, 4) ORDER BY id",
+            vec![1, 3],
+        ),
+        (
+            "(SELECT id FROM t WHERE id = 1 UNION SELECT id FROM t WHERE id IN (2, 3)) \
+             INTERSECT SELECT id FROM t WHERE id IN (3, 4) ORDER BY id",
+            vec![3],
+        ),
+        // UNION and EXCEPT go from left to right
+        (
+            "SELECT id FROM t EXCEPT SELECT id FROM t WHERE id > 2 \
+             UNION SELECT id FROM t WHERE id = 5 ORDER BY id",
+            vec![1, 2, 5],
+        ),
+        // TOP limits its own operand only
+        (
+            "SELECT TOP 1 id FROM t WHERE id = 1 UNION ALL SELECT id FROM t ORDER BY id",
+            vec![1, 1, 2, 3, 4, 5],
+        ),
+        // Joins
+        (
+            "SELECT a.id FROM t AS a JOIN t AS b JOIN t AS c ON b.id = c.id + 1 ON a.id = b.id + 1 \
+             ORDER BY a.id",
+            vec![3, 4, 5],
+        ),
+        (
+            "SELECT id FROM t NATURAL JOIN (SELECT id FROM t WHERE id < 3) AS u ORDER BY id",
+            vec![1, 2],
+        ),
+        (
+            "SELECT a.id FROM ((SELECT id FROM t) AS a JOIN t AS b USING (id)) WHERE b.x > 4",
+            vec![5],
+        ),
+        // Aggregates
+        (
+            "SELECT COUNT(*) FROM t GROUP BY LOWER(name) HAVING COUNT(*) > 1 ORDER BY LOWER(name)",
+            vec![2, 2],
+        ),
+        ("SELECT COUNT(DISTINCT name) FROM t", vec![4]),
+        ("SELECT COUNT(x) FROM t", vec![4]),
+        ("SELECT CAST('12' AS BIGINT) FROM t WHERE id = 1", vec![12]),
+        ("SELECT COALESCE(NULL, id) FROM t WHERE id = 2", vec![2]),
+    ] {
+        assert_eq!(run(query).await, expected, "{query}");
+    }
+}
+
+/// Keywords, functions and regular identifiers are case-insensitive.
+#[tokio::test]
+async fn case_insensitive() {
+    for query in [
+        "SELECT TOP 1 ID FROM T WHERE ABS(ID) = 2",
+        "select top 1 id from t where abs(id) = 2",
+        "SeLeCt ToP 1 Id FrOm T wHeRe AbS(iD) = 2",
+        r#"SELECT "id" FROM "t" WHERE T.Id = 2"#,
+        "SELECT Alias.ID FROM t AS aLIAS WHERE ALIAS.id = 2",
+        "WITH Cte AS (SELECT id AS Num FROM t) SELECT NUM FROM cTE WHERE num = 2",
+    ] {
+        assert_eq!(run(query).await, [2], "{query}");
+    }
+}
+
+/// Delimited identifiers are case-sensitive.
+#[tokio::test]
+async fn case_sensitive() {
+    assert_eq!(run(r#"SELECT "Mag" FROM t WHERE id = 1"#).await, [10]);
+    assert_eq!(
+        run(r#"SELECT "A" FROM (SELECT id AS "A", id + 1 AS a FROM t) AS q WHERE a = 2"#).await,
+        [1]
+    );
+    for query in [
+        r#"SELECT "ID" FROM t"#,
+        r#"SELECT "mag" FROM t"#,
+        "SELECT Mag FROM t",
+        r#"SELECT id FROM "T""#,
+    ] {
+        let err = context().adql(query).await.unwrap_err();
+        assert!(is_unknown_name_error(&err), "{query}: {err}");
+    }
+}
+
+/// Standard functions are parsed even if they are not implemented, but can't be planned.
+#[tokio::test]
+async fn not_implemented_function() {
+    let query = "SELECT id FROM t WHERE 1 = CONTAINS(POINT(x, x), CIRCLE(1, 2, 3))";
+    let err = context().adql(query).await.unwrap_err().to_string();
+    assert!(err.contains("Invalid function"), "{err}");
+}
+
+/// Only functions of the standard are available by default, but not ones of DataFusion.
+#[tokio::test]
+async fn function_prefixes() {
+    let ctx = context();
+    for function in ["concat(name, name)", "median(x)", "ivo_unknown(id)"] {
+        let query = format!("SELECT {function} FROM t");
+        let err = ctx.adql(&query).await.unwrap_err().to_string();
+        assert!(err.contains("is not a function of ADQL"), "{query}: {err}");
     }
 
-    #[derive(Debug)]
-    struct TestFailure {
-        #[allow(dead_code)] // Used in test report via Debug
-        result: DFResult<()>,
-        case: TestCase,
-    }
+    const OPTIONS: AdqlOptions = AdqlOptions {
+        version: AdqlVersion::V2_1,
+        function_prefixes: &[FunctionPrefix::new("ivo_").unwrap()],
+    };
+    let query = "SELECT ivo_unknown(id) FROM t";
+    let err = ctx.adql_with_options(query, OPTIONS).await.unwrap_err();
+    assert!(err.to_string().contains("Invalid function"), "{err}");
+}
 
-    /// Sorted paths of the Lyonetia IVOA XML files
-    fn get_xml_paths() -> Vec<PathBuf> {
-        let ivoa_dir = Path::new(crate::tests::util::WORKSPACE_ROOT)
-            .join("test-data/git-submodules/lyonetia/src/adql/ivoa");
-        let mut paths: Vec<_> = std::fs::read_dir(&ivoa_dir)
-            .expect("Failed to read Lyonetia IVOA directory")
-            .map(|entry| {
-                let entry = entry.expect("Failed to read Lyonetia IVOA directory entry");
-                entry.path()
-            })
-            .filter(|path| path.extension().filter(|&ext| ext == "xml").is_some())
-            .collect();
+#[tokio::test]
+async fn version() {
+    let ctx = context();
+    let query = "SELECT id AS offset FROM t";
+    assert!(ctx.adql(query).await.is_err());
+    assert!(
+        ctx.adql_with_options(
+            query,
+            AdqlOptions {
+                version: AdqlVersion::V2_0,
+                ..Default::default()
+            }
+        )
+        .await
+        .is_ok()
+    );
+}
+
+/// The server must not crash on malicious queries, the default stack of test threads is 2 MiB, the
+/// same as of Tokio workers.
+#[tokio::test]
+async fn deep_nesting() {
+    const N: usize = 10_000;
+    for query in [
+        format!("SELECT {}1{} FROM t", "(".repeat(N), ")".repeat(N)),
+        format!("SELECT {}1{} FROM t", "ABS(".repeat(N), ")".repeat(N)),
+        format!(
+            "SELECT 1 FROM t WHERE {}1 = 1{}",
+            "(".repeat(N),
+            ")".repeat(N)
+        ),
+        format!("SELECT 1 FROM {}t{}", "(".repeat(N), ")".repeat(N)),
+        format!("{}SELECT 1 FROM t{}", "(".repeat(N), ")".repeat(N)),
+        format!("SELECT 1 FROM t {}", "JOIN t ".repeat(N)),
+        "SELECT 1 FROM t WHERE id IN (".repeat(N),
+        "SELECT 1 FROM (".repeat(N),
+    ] {
+        let err = context().adql(&query).await.unwrap_err().to_string();
         assert!(
-            !paths.is_empty(),
-            "No Lyonetia XML files found in {}, fetch the submodule with `git submodule update --init`",
-            ivoa_dir.display()
+            err.contains("RecursionLimitExceeded"),
+            "{}...: {err}",
+            &query[..30]
         );
-        paths.sort_unstable();
-        paths
-    }
-
-    /// Test cases from a single Lyonetia XML file
-    fn get_test_cases(path: &Path) -> Vec<TestCase> {
-        let text = std::fs::read_to_string(path).expect("Failed to read Lyonetia XML file");
-        let doc = Document::parse(&text).expect("Failed to parse Lyonetia XML file");
-        doc.descendants()
-            .filter(|node| node.has_tag_name("query"))
-            .map(|node| {
-                let description = node
-                    .descendants()
-                    .find(|node| node.has_tag_name("description"))
-                    .expect("Missing description element")
-                    .text()
-                    .expect("Missing description text")
-                    .to_string();
-                let adql_node = node
-                    .descendants()
-                    .find(|node| node.has_tag_name("adql"))
-                    .expect("Missing adql element");
-                let query = adql_node
-                    .text()
-                    .expect("Missing adql text")
-                    .trim()
-                    .to_string();
-                let version = adql_node
-                    .attribute("version")
-                    .expect("Missing version attribute")
-                    .to_string();
-                let valid = match adql_node
-                    .attribute("valid")
-                    .expect("Missing valid attribute")
-                {
-                    "true" => true,
-                    "false" => false,
-                    other => panic!("Invalid valid attribute value: {}", other),
-                };
-                TestCase {
-                    query,
-                    description,
-                    version,
-                    valid,
-                }
-            })
-            .collect()
-    }
-
-    /// Test cases from all Lyonetia IVOA XML files
-    fn get_all_test_cases() -> Vec<TestCase> {
-        get_xml_paths()
-            .iter()
-            .flat_map(|path| get_test_cases(path))
-            .collect()
-    }
-
-    /// Compares the parsing or planning result with the expected validity of the query
-    fn check_case<T>(case: TestCase, result: DFResult<T>) -> Result<(), TestFailure> {
-        match (result, case.valid) {
-            // pass, valid as expected
-            (Ok(_), true) => Ok(()),
-            // pass, invalid as expected
-            (Err(_), false) => Ok(()),
-            // fail, we mark as invalid, but ADQL query satisfies the standard
-            (Err(err), true) => Err(TestFailure {
-                result: Err(err),
-                case,
-            }),
-            // fail, we mark as valid, but ADQL query doesn't satisfy the standard
-            (Ok(_), false) => Err(TestFailure {
-                result: Ok(()),
-                case,
-            }),
-        }
-    }
-
-    /// Planning error caused by a table or column missing from the (empty) catalog
-    fn is_unknown_name_error(err: &DataFusionError) -> bool {
-        match err.find_root() {
-            DataFusionError::SchemaError(err, _) => {
-                matches!(**err, SchemaError::FieldNotFound { .. })
-            }
-            DataFusionError::Plan(msg) => {
-                msg.starts_with("table '") && msg.ends_with("' not found")
-            }
-            _ => false,
-        }
-    }
-
-    /// Prints the pass count and panics if any query not in `known_to_fail` failed
-    fn test_report(results: Vec<Result<(), TestFailure>>, known_to_fail: &[&str]) {
-        let n_total = results.len();
-
-        let failed = results
-            .into_iter()
-            .filter_map(|res| res.err())
-            .collect::<Vec<_>>();
-        eprintln!(
-            "Lyonetia test report: {} / {} tests passed",
-            n_total - failed.len(),
-            n_total
-        );
-
-        // Make a report of the tests which failed and not in the known to fail list and panic with it
-        let unexpected_failures: Vec<_> = failed
-            .into_iter()
-            .filter(|failure| !known_to_fail.contains(&failure.case.query.as_str()))
-            .collect();
-        if !unexpected_failures.is_empty() {
-            println!("Unexpected test failures:\n{:#?}", unexpected_failures);
-            let queries = unexpected_failures
-                .iter()
-                .map(|failure| failure.case.query.as_str())
-                .collect::<Vec<_>>();
-            panic!(
-                "{} of total {} tests failed unexpectedly, see the full report with `cargo test lyonetia -- --nocapture`: {:#?}",
-                queries.len(),
-                n_total,
-                queries
-            );
-        }
-    }
-
-    /// Plans Lyonetia queries; unknown tables and columns are not considered failures.
-    /// This can give false positives when an unknown table or column is found before
-    /// the actual error, but it allows testing the planner without actual data.
-    /// Invalid queries are skipped, they are covered by `test_grammar`.
-    #[tokio::test]
-    async fn test_parser() {
-        let ctx = SessionContext::new();
-        register_adql(&ctx);
-
-        let valid_cases = get_all_test_cases().into_iter().filter(|case| case.valid);
-        let results = stream::iter(valid_cases)
-            .then(async |case| {
-                let result = match adql_query_to_plan(&ctx, &case.query).await {
-                    Err(err) if !is_unknown_name_error(&err) => Err(err),
-                    _ => Ok(()),
-                };
-                check_case(case, result)
-            })
-            .collect::<Vec<_>>()
-            .await;
-
-        test_report(results, KNOWN_TO_FAIL_PLANNING);
-    }
-
-    /// Parses Lyonetia queries, checking ADQL grammar only
-    #[test]
-    fn test_grammar() {
-        let state = SessionContext::new().state();
-
-        let results = get_all_test_cases()
-            .into_iter()
-            .map(|case| {
-                let result = parse_adql(&state, &case.query);
-                check_case(case, result)
-            })
-            .collect();
-
-        test_report(results, KNOWN_TO_FAIL_GRAMMAR);
     }
 }

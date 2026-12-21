@@ -6,14 +6,9 @@ mod dialect;
 mod identifier;
 mod math;
 mod options;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the parser is not used for planning yet")
-)]
 mod parser;
 mod register;
 mod renamed;
-mod top;
 mod version;
 
 use common::ADQL_UDF_PREFIX;

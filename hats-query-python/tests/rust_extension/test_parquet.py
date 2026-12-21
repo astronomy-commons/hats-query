@@ -38,7 +38,7 @@ async def test_parquet_reader(tmp_path) -> None:
 
     reader = ParquetReader(
         test_path,
-        sql="SELECT * FROM t WHERE a % 2 = 0 and b IN ('x', 'y')",
+        sql="SELECT * FROM t WHERE MOD(a, 2) = 0 and b IN ('x', 'y')",
         table_name="t",
     )
 

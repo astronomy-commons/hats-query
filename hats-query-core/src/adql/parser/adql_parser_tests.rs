@@ -4,6 +4,21 @@ use super::*;
 use crate::adql::parser::test_utils::{
     RECURSION_LIMIT, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
 };
+use crate::tests::lyonetia::{check_case, get_all_test_cases, test_report};
+
+/// Parses Lyonetia queries, checking ADQL grammar only
+#[test]
+fn lyonetia_grammar() {
+    let results = get_all_test_cases()
+        .into_iter()
+        .map(|case| {
+            let result = parse_adql(&case.query, options(AdqlVersion::V2_1), RECURSION_LIMIT);
+            check_case(case, result)
+        })
+        .collect();
+
+    test_report(results);
+}
 
 /// Words of other SQL dialects, reserved by sqlparser, are not reserved by ADQL.
 #[test]

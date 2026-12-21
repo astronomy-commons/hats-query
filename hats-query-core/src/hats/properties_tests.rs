@@ -50,10 +50,6 @@ async fn hats_properties_missing_file() {
     let dir = test_data_location("small_sky_o1_collection");
     match HatsProperties::from_dir(&dir).await {
         Ok(_) => panic!("expected an error"),
-        Err(err) => assert_eq!(
-            crate::error::datafusion_kind(&err),
-            CoreErrorKind::NotFound,
-            "{err}"
-        ),
+        Err(err) => assert_eq!(err.kind(), CoreErrorKind::NotFound, "{err}"),
     }
 }

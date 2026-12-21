@@ -6,7 +6,6 @@ use datafusion::object_store;
 use datafusion::object_store::path::Path;
 use snafu::Snafu;
 use std::path::PathBuf;
-use url::Url;
 
 /// Failure to mount a source or to read from it.
 #[derive(Debug, Snafu)]
@@ -30,7 +29,7 @@ pub enum StoreError {
     /// Remote source, only local directories are supported for now.
     #[snafu(display("Mount source '{url}' is not supported yet, only local directories are"))]
     RemoteSource {
-        url: Url,
+        url: String,
         #[snafu(implicit)]
         location: snafu::Location,
     },
@@ -38,7 +37,9 @@ pub enum StoreError {
     #[snafu(display("Cannot open mount source '{root}'"))]
     OpenSource {
         root: String,
-        source: opendal::Error,
+        // Boxed, like other large sources, to keep errors which hold StoreError small
+        #[snafu(source(from(opendal::Error, Box::new)))]
+        source: Box<opendal::Error>,
         #[snafu(implicit)]
         location: snafu::Location,
     },
@@ -46,7 +47,8 @@ pub enum StoreError {
     #[snafu(display("Invalid store URL '{url}'"))]
     StoreUrl {
         url: String,
-        source: DataFusionError,
+        #[snafu(source(from(DataFusionError, Box::new)))]
+        source: Box<DataFusionError>,
         #[snafu(implicit)]
         location: snafu::Location,
     },
@@ -60,8 +62,7 @@ pub enum StoreError {
     /// Failure to read an object.
     #[snafu(display("Cannot read '{url}'"))]
     Read {
-        url: Url,
-        // Boxed, as DataFusion does, it is large
+        url: String,
         #[snafu(source(from(object_store::Error, Box::new)))]
         source: Box<object_store::Error>,
         #[snafu(implicit)]

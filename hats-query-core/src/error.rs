@@ -1,6 +1,7 @@
 //! Errors of the crate: [CoreError], what its public API returns, and [CoreErrorKind], their
 //! category.
 
+use crate::hats::HatsError;
 use crate::store::StoreError;
 use datafusion::arrow::error::ArrowError;
 use datafusion::error::DataFusionError;
@@ -46,6 +47,11 @@ pub enum CoreError {
         /// The error itself.
         source: StoreError,
     },
+    /// Error of HATS catalogs and collections, transparent.
+    Hats {
+        /// The error itself.
+        source: HatsError,
+    },
 }
 
 impl CoreError {
@@ -55,6 +61,7 @@ impl CoreError {
             Self::Context { source, .. } => source.kind(),
             Self::DataFusion { source, .. } => datafusion_kind(source),
             Self::Store { source } => source.kind(),
+            Self::Hats { source } => source.kind(),
         }
     }
 
@@ -146,7 +153,7 @@ pub enum CoreErrorKind {
 }
 
 /// Category of a DataFusion error, looking through its wrappers.
-pub(crate) fn datafusion_kind(error: &DataFusionError) -> CoreErrorKind {
+fn datafusion_kind(error: &DataFusionError) -> CoreErrorKind {
     match error {
         DataFusionError::Context(_, inner) | DataFusionError::Diagnostic(_, inner) => {
             datafusion_kind(inner)
@@ -224,6 +231,7 @@ impl fmt::Display for CoreError {
             Self::Context { message, .. } => f.write_str(message),
             Self::DataFusion { source, .. } => source.fmt(f),
             Self::Store { source } => source.fmt(f),
+            Self::Hats { source } => source.fmt(f),
         }
     }
 }
@@ -234,6 +242,7 @@ impl std::error::Error for CoreError {
             Self::Context { source, .. } => Some(source.as_ref()),
             Self::DataFusion { .. } => None,
             Self::Store { source } => source.source(),
+            Self::Hats { source } => source.source(),
         }
     }
 }
@@ -241,6 +250,16 @@ impl std::error::Error for CoreError {
 impl From<StoreError> for CoreError {
     fn from(source: StoreError) -> Self {
         Self::Store { source }
+    }
+}
+
+impl From<HatsError> for CoreError {
+    /// Unwraps errors of other modules [HatsError] carries.
+    fn from(source: HatsError) -> Self {
+        match source {
+            HatsError::Core { source } => *source,
+            source => Self::Hats { source },
+        }
     }
 }
 

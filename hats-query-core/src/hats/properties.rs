@@ -1,7 +1,12 @@
 use crate::CoreErrorKind;
+use crate::hats::HatsError;
+use crate::hats::error::{
+    MissingPropertiesFileSnafu, MissingPropertySnafu, PropertiesFileSnafu, PropertiesSyntaxSnafu,
+    PropertyNotUnsignedSnafu, PropertyOddListSnafu,
+};
 use crate::store::StorePath;
-use datafusion::common::{DataFusionError, Result as DFResult};
 use itertools::Itertools;
+use snafu::{OptionExt as _, ResultExt as _};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 
@@ -14,38 +19,35 @@ pub(super) trait Properties: Sized {
     /// Candidate file names, the first existing one is used.
     const FILE_NAMES: &'static [&'static str];
 
-    fn from_map(map: HashMap<String, String>) -> DFResult<Self>;
+    fn from_map(map: HashMap<String, String>) -> Result<Self, HatsError>;
 
-    fn from_reader(reader: impl Read) -> DFResult<Self> {
-        let map =
-            java_properties::read(reader).map_err(|e| DataFusionError::External(Box::new(e)))?;
+    fn from_reader(reader: impl Read) -> Result<Self, HatsError> {
+        let map = java_properties::read(reader).context(PropertiesSyntaxSnafu)?;
         Self::from_map(map)
     }
 
     /// Loads the first existing candidate file, if none exists the error is of the
     /// [CoreErrorKind::NotFound] kind, so callers can tell it apart from read and parse errors.
-    async fn from_dir(dir: &StorePath) -> DFResult<Self> {
-        let mut not_found = None;
+    async fn from_dir(dir: &StorePath) -> Result<Self, HatsError> {
         for file_name in Self::FILE_NAMES {
             let file = dir.join(*file_name);
             match file.read_bytes().await {
-                Ok(bytes) => return Self::from_reader(bytes.as_ref()),
-                Err(err) if err.kind() == CoreErrorKind::NotFound => not_found = Some(err),
+                Ok(bytes) => {
+                    return Self::from_reader(bytes.as_ref())
+                        .context(PropertiesFileSnafu { url: file.url() });
+                }
+                Err(err) if err.kind() == CoreErrorKind::NotFound => {}
                 Err(err) => return Err(err.into()),
             }
         }
-        let message = format!(
-            "Missing {} in path '{}'",
-            Self::FILE_NAMES
+        MissingPropertiesFileSnafu {
+            candidates: Self::FILE_NAMES
                 .iter()
                 .map(|f| format!("'{f}'"))
                 .join(" or "),
-            dir.url()
-        );
-        Err(match not_found {
-            Some(err) => DataFusionError::from(err).context(message),
-            None => DataFusionError::Configuration(message),
-        })
+            url: dir.url(),
+        }
+        .fail()
     }
 }
 
@@ -59,18 +61,17 @@ pub(super) struct CollectionProperties {
 impl Properties for CollectionProperties {
     const FILE_NAMES: &'static [&'static str] = &[COLLECTION_PROPERTIES_FILE];
 
-    fn from_map(map: HashMap<String, String>) -> DFResult<Self> {
-        let hats_primary_table_url =
-            map.get("hats_primary_table_url").cloned().ok_or_else(|| {
-                DataFusionError::Configuration(
-                    "Missing 'hats_primary_table_url' in collection.properties".to_string(),
-                )
-            })?;
+    fn from_map(map: HashMap<String, String>) -> Result<Self, HatsError> {
+        let hats_primary_table_url = required(&map, "hats_primary_table_url")?;
         let all_indexes = map
             .get("all_indexes")
-            .map(|s| space_separated_list_to_map(s))
-            .transpose()
-            .map_err(|e| e.context("Invalid 'all_indexes' in collection.properties"))?
+            .map(|s| {
+                space_separated_list_to_map(s).context(PropertyOddListSnafu {
+                    key: "all_indexes",
+                    value: s,
+                })
+            })
+            .transpose()?
             .unwrap_or_default();
         Ok(Self {
             hats_primary_table_url,
@@ -102,24 +103,10 @@ pub(super) struct HatsProperties {
 impl Properties for HatsProperties {
     const FILE_NAMES: &'static [&'static str] = CATALOG_PROPERTIES_FILES;
 
-    fn from_map(map: HashMap<String, String>) -> DFResult<Self> {
-        let nrows = map
-            .get("hats_nrows")
-            .map(|s| {
-                s.parse::<u64>().map_err(|e| {
-                DataFusionError::Configuration(format!(
-                    "Invalid 'hats_nrows' value in hats.properties (unsigned integer expected): {}",
-                    e
-                ))
-            })
-            })
-            .transpose()?;
-        let col_ra = map.get("hats_col_ra").cloned().ok_or_else(|| {
-            DataFusionError::Configuration("Missing 'hats_col_ra' in hats.properties".to_string())
-        })?;
-        let col_dec = map.get("hats_col_dec").cloned().ok_or_else(|| {
-            DataFusionError::Configuration("Missing 'hats_col_dec' in hats.properties".to_string())
-        })?;
+    fn from_map(map: HashMap<String, String>) -> Result<Self, HatsError> {
+        let nrows = unsigned(&map, "hats_nrows")?;
+        let col_ra = required(&map, "hats_col_ra")?;
+        let col_dec = required(&map, "hats_col_dec")?;
         let cols_default = map
             .get("hats_cols_default")
             .map(|s| space_separated_list_to_vec(s));
@@ -127,16 +114,8 @@ impl Properties for HatsProperties {
             .get("hats_col_healpix")
             .cloned()
             .unwrap_or_else(|| DEFAULT_COL_HEALPIX.to_string());
-        let col_healpix_order = map
-            .get("hats_col_healpix_order")
-            .map(|s| s.parse::<u8>())
-            .transpose()
-            .map_err(|e| {
-                DataFusionError::Configuration(format!(
-                    "Invalid 'hats_col_healpix_order' value in hats.properties (unsigned integer expected): {}",
-                    e
-                ))
-            })?.unwrap_or(DEFAULT_COL_HEALPIX_ORDER);
+        let col_healpix_order =
+            unsigned(&map, "hats_col_healpix_order")?.unwrap_or(DEFAULT_COL_HEALPIX_ORDER);
         let npix_suffix = map
             .get("hats_npix_suffix")
             .cloned()
@@ -165,19 +144,9 @@ pub(super) struct IndexProperties {
 impl Properties for IndexProperties {
     const FILE_NAMES: &'static [&'static str] = CATALOG_PROPERTIES_FILES;
 
-    fn from_map(map: HashMap<String, String>) -> DFResult<Self> {
-        let hats_primary_table_url =
-            map.get("hats_primary_table_url").cloned().ok_or_else(|| {
-                DataFusionError::Configuration(
-                    "Missing 'hats_primary_table_url' in index catalog's hats.properties"
-                        .to_string(),
-                )
-            })?;
-        let hats_index_column = map.get("hats_index_column").cloned().ok_or_else(|| {
-            DataFusionError::Configuration(
-                "Missing 'hats_index_column' in index catalog's hats.properties".to_string(),
-            )
-        })?;
+    fn from_map(map: HashMap<String, String>) -> Result<Self, HatsError> {
+        let hats_primary_table_url = required(&map, "hats_primary_table_url")?;
+        let hats_index_column = required(&map, "hats_index_column")?;
         let hats_npix_suffix = map
             .get("hats_npix_suffix")
             .cloned()
@@ -190,24 +159,39 @@ impl Properties for IndexProperties {
     }
 }
 
+/// Value of the required property `key`.
+fn required(map: &HashMap<String, String>, key: &'static str) -> Result<String, HatsError> {
+    map.get(key).cloned().context(MissingPropertySnafu { key })
+}
+
+/// Value of the optional unsigned integer property `key`.
+fn unsigned<T: std::str::FromStr<Err = std::num::ParseIntError>>(
+    map: &HashMap<String, String>,
+    key: &'static str,
+) -> Result<Option<T>, HatsError> {
+    map.get(key)
+        .map(|value| {
+            value
+                .parse()
+                .context(PropertyNotUnsignedSnafu { key, value })
+        })
+        .transpose()
+}
+
 fn space_separated_list_to_vec(input: &str) -> Vec<String> {
     input.split_whitespace().map(|s| s.to_string()).collect()
 }
 
 /// HATS standard uses a space-separated "key1 value1 key2 value2" list for some fields.
-fn space_separated_list_to_map(input: &str) -> DFResult<BTreeMap<String, String>> {
+///
+/// [None] if the list has an odd number of items.
+fn space_separated_list_to_map(input: &str) -> Option<BTreeMap<String, String>> {
     let mut tuples = input.split_whitespace().tuples();
     let result = tuples
         .by_ref()
         .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect();
-    if tuples.into_buffer().len() == 0 {
-        Ok(result)
-    } else {
-        Err(DataFusionError::Configuration(format!(
-            "Odd number of items in space-separated key-value list '{input}'"
-        )))
-    }
+    (tuples.into_buffer().len() == 0).then_some(result)
 }
 
 #[cfg(test)]

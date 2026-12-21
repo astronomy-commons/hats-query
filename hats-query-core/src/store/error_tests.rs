@@ -26,10 +26,7 @@ async fn read_missing() {
 
 #[test]
 fn travels_through_datafusion() {
-    let error = RemoteSourceSnafu {
-        url: Url::parse("s3://bucket").unwrap(),
-    }
-    .build();
+    let error = RemoteSourceSnafu { url: "s3://bucket" }.build();
     let error = CoreError::from(DataFusionError::from(error).context("Mounting"));
     assert_eq!(error.kind(), CoreErrorKind::NotSupported);
     assert_eq!(

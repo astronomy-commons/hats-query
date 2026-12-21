@@ -1,13 +1,15 @@
 use crate::CoreErrorKind;
 use crate::common::{SingleCache, parquet_schema_from_bytes};
-use crate::error::datafusion_kind;
+use crate::hats::error::{
+    HatsResult, MissingSchemaColumnsSnafu, NeitherCollectionNorCatalogSnafu, ParseSchemaSnafu,
+    ReadSchemaSnafu,
+};
 use crate::hats::properties::{CollectionProperties, HatsProperties, IndexProperties, Properties};
 use crate::store::StorePath;
 use crate::tables::{ColumnMetadata, TableMetadata};
 use datafusion::arrow::datatypes::{Schema, SchemaRef};
-use datafusion::common::Result as DFResult;
-use datafusion::error::DataFusionError;
 use itertools::Itertools;
+use snafu::ResultExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -40,22 +42,23 @@ impl Hats {
         })
     }
 
-    async fn get_inner(&self) -> DFResult<Arc<HatsInner>> {
-        self.inner
+    async fn get_inner(&self) -> HatsResult<Arc<HatsInner>> {
+        Ok(self
+            .inner
             .try_get_with(async || {
                 HatsInner::try_from_discovery_location(&self.discovery_location)
                     .await
                     .map(Arc::new)
             })
-            .await
+            .await?)
     }
 
-    pub async fn metadata(&self) -> DFResult<Arc<TableMetadata>> {
+    pub async fn metadata(&self) -> HatsResult<Arc<TableMetadata>> {
         self.get_inner().await?.metadata().await
     }
 
     /// Location of the primary catalog directory.
-    pub(crate) async fn catalog_location(&self) -> DFResult<StorePath> {
+    pub(crate) async fn catalog_location(&self) -> HatsResult<StorePath> {
         Ok(self.get_inner().await?.catalog.location.clone())
     }
 
@@ -64,7 +67,7 @@ impl Hats {
     ///
     /// Returns `None` if this is a catalog rather than a collection, or if the collection has no
     /// index catalog for `column`. Fails if the index catalog exists but cannot be loaded.
-    pub(crate) async fn index_location(&self, column: &str) -> DFResult<Option<StorePath>> {
+    pub(crate) async fn index_location(&self, column: &str) -> HatsResult<Option<StorePath>> {
         let inner = self.get_inner().await?;
         let Some(collection) = &inner.collection else {
             return Ok(None);
@@ -86,7 +89,7 @@ struct HatsInner {
 }
 
 impl HatsInner {
-    async fn try_from_discovery_location(discovery_location: &StorePath) -> DFResult<Self> {
+    async fn try_from_discovery_location(discovery_location: &StorePath) -> HatsResult<Self> {
         let collection_err = match HatsCollection::try_from_dir(discovery_location).await {
             Ok(collection) => {
                 let catalog = collection.find_catalog().await?;
@@ -99,32 +102,28 @@ impl HatsInner {
             Err(err) => err,
         };
 
-        // Check if the error is due to the collection.properties file not being found,
-        // in which case we try to load it as a catalog instead.
-        let collection_properties_not_found =
-            datafusion_kind(&collection_err) == CoreErrorKind::NotFound;
-        // Return the underlying error if not a "not found" error
-        if !collection_properties_not_found {
+        // If collection.properties is not found, try to load it as a catalog instead, return
+        // other errors as they are
+        if collection_err.kind() != CoreErrorKind::NotFound {
             return Err(collection_err);
         }
 
-        match HatsCatalog::try_from_dir(discovery_location).await {
-            Ok(catalog) => Ok(Self {
-                catalog,
-                collection: None,
-                metadata: OnceCell::new(),
-            }),
-            Err(err) => Err(DataFusionError::Configuration(format!(
-                "Path '{}' is neither a HATS collection nor a catalog: {err}",
-                discovery_location.url()
-            ))),
-        }
+        let catalog = HatsCatalog::try_from_dir(discovery_location)
+            .await
+            .context(NeitherCollectionNorCatalogSnafu {
+                url: discovery_location.url(),
+            })?;
+        Ok(Self {
+            catalog,
+            collection: None,
+            metadata: OnceCell::new(),
+        })
     }
 
     /// Metadata of the primary catalog.
     ///
     /// Indexed columns are the HEALPix column and the columns of the collection's index catalogs.
-    async fn metadata(&self) -> DFResult<Arc<TableMetadata>> {
+    async fn metadata(&self) -> HatsResult<Arc<TableMetadata>> {
         self.metadata
             .get_or_try_init(async || {
                 let schema = self.catalog.schema().await?;
@@ -182,7 +181,7 @@ impl HatsCollection {
         }
     }
 
-    async fn lazy_inner(&self) -> DFResult<&LazilyInitializedHatsCollection> {
+    async fn lazy_inner(&self) -> HatsResult<&LazilyInitializedHatsCollection> {
         self.lazy_inner
             .get_or_try_init(async || {
                 let collection_properties = CollectionProperties::from_dir(&self.location).await?;
@@ -191,16 +190,16 @@ impl HatsCollection {
             .await
     }
 
-    async fn try_from_dir(location: &StorePath) -> DFResult<Self> {
+    async fn try_from_dir(location: &StorePath) -> HatsResult<Self> {
         let collection_properties = CollectionProperties::from_dir(location).await?;
         Ok(Self::new(location.clone(), Some(collection_properties)))
     }
 
-    async fn properties(&self) -> DFResult<&CollectionProperties> {
+    async fn properties(&self) -> HatsResult<&CollectionProperties> {
         Ok(&self.lazy_inner().await?.properties)
     }
 
-    async fn indexes(&self) -> DFResult<impl Iterator<Item = &str>> {
+    async fn indexes(&self) -> HatsResult<impl Iterator<Item = &str>> {
         Ok(self
             .lazy_inner()
             .await?
@@ -213,7 +212,7 @@ impl HatsCollection {
     /// The index catalog for `column`, initialized on the first call.
     ///
     /// Returns `None` if the collection has no index catalog for `column`.
-    async fn index_catalog(&self, column: &str) -> DFResult<Option<&IndexCatalog>> {
+    async fn index_catalog(&self, column: &str) -> HatsResult<Option<&IndexCatalog>> {
         let inner = self.lazy_inner().await?;
         let (Some(cell), Some(index_dir)) = (
             inner.index_catalogs.get(column),
@@ -227,7 +226,7 @@ impl HatsCollection {
             .map(Some)
     }
 
-    async fn find_catalog(&self) -> DFResult<HatsCatalog> {
+    async fn find_catalog(&self) -> HatsResult<HatsCatalog> {
         let properties = self.properties().await?;
         let catalog_location = self
             .location
@@ -292,7 +291,7 @@ impl CatalogDir for HatsCatalog {
         &self.schema
     }
 
-    async fn properties_columns(&self) -> DFResult<impl Iterator<Item = &str>> {
+    async fn properties_columns(&self) -> HatsResult<impl Iterator<Item = &str>> {
         let properties = self.properties().await?;
         // "hats_cols_default" is not checked: it may list nested sub-columns as dotted
         // "column.field" names, which are not top-level schema fields.
@@ -338,7 +337,7 @@ impl CatalogDir for IndexCatalog {
         &self.schema
     }
 
-    async fn properties_columns(&self) -> DFResult<impl Iterator<Item = &str>> {
+    async fn properties_columns(&self) -> HatsResult<impl Iterator<Item = &str>> {
         let properties = self.properties().await?;
         Ok(std::iter::once(properties.hats_index_column.as_str()))
     }
@@ -362,57 +361,56 @@ trait CatalogDir: Sized {
     fn schema_cell(&self) -> &OnceCell<SchemaRef>;
 
     /// Column names known from the properties, the schema must have all of them.
-    async fn properties_columns(&self) -> DFResult<impl Iterator<Item = &str>>;
+    async fn properties_columns(&self) -> HatsResult<impl Iterator<Item = &str>>;
 
     /// Check that the schema has every column named in the properties.
-    async fn check_schema(&self, schema: &Schema) -> DFResult<()> {
+    async fn check_schema(&self, schema: &Schema) -> HatsResult<()> {
         let mut missing: BTreeSet<&str> = self.properties_columns().await?.collect();
         for field in schema.fields() {
             missing.remove(field.name().as_str());
         }
-        if missing.is_empty() {
-            return Ok(());
-        }
-        Err(DataFusionError::Configuration(format!(
-            "Columns {} from HATS properties are missing in the schema",
-            missing
-                .iter()
-                .map(|column| format!("'{column}'"))
-                .join(", ")
-        )))
+        snafu::ensure!(
+            missing.is_empty(),
+            MissingSchemaColumnsSnafu {
+                columns: missing
+                    .iter()
+                    .map(|column| format!("'{column}'"))
+                    .join(", "),
+                url: self.schema_location().url(),
+            }
+        );
+        Ok(())
     }
 
-    async fn try_from_dir(location: &StorePath) -> DFResult<Self> {
+    /// Location of the schema file.
+    fn schema_location(&self) -> StorePath {
+        self.location().join(DATASET_DIR).join(SCHEMA_FILE)
+    }
+
+    async fn try_from_dir(location: &StorePath) -> HatsResult<Self> {
         let properties = Self::Properties::from_dir(location).await?;
         Ok(Self::new(location.clone(), Some(properties)))
     }
 
-    async fn properties(&self) -> DFResult<&Self::Properties> {
+    async fn properties(&self) -> HatsResult<&Self::Properties> {
         self.properties_cell()
             .get_or_try_init(async || Self::Properties::from_dir(self.location()).await)
             .await
     }
 
-    async fn schema(&self) -> DFResult<SchemaRef> {
+    async fn schema(&self) -> HatsResult<SchemaRef> {
         self.schema_cell()
             .get_or_try_init(async || {
-                let schema_location = self.location().join(DATASET_DIR).join(SCHEMA_FILE);
-                let schema_url = schema_location.url();
-                let bytes = schema_location.read_bytes().await.map_err(|e| {
-                    DataFusionError::from(e).context(format!(
-                        "Cannot read HATS catalog schema file '{schema_url}'"
-                    ))
-                })?;
+                let schema_location = self.schema_location();
+                let bytes = schema_location
+                    .read_bytes()
+                    .await
+                    .context(ReadSchemaSnafu)?;
                 // Footer-only file, so an async reader wouldn't save any I/O
-                let schema = parquet_schema_from_bytes(bytes).map_err(|e| {
-                    e.context(format!(
-                        "HATS catalog schema file '{schema_url}' is not a valid parquet file"
-                    ))
+                let schema = parquet_schema_from_bytes(bytes).context(ParseSchemaSnafu {
+                    url: schema_location.url(),
                 })?;
-
-                self.check_schema(&schema).await.map_err(|e| {
-                    e.context(format!("Invalid HATS catalog schema file '{schema_url}'"))
-                })?;
+                self.check_schema(&schema).await?;
                 Ok(schema)
             })
             .await

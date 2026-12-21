@@ -76,11 +76,12 @@ async fn register_tables(ctx: &SessionContext, tables: &TableSet) -> DFResult<()
     let tap_schema = TapSchema::new(tables)?;
     for table in tables.tables() {
         let provider: Arc<dyn TableProvider> = match table.source() {
-            TableSource::Hats(hats) => Arc::new(
-                HatsTableProvider::new(hats.clone())
-                    .await
-                    .map_err(|e| e.context(format!("Cannot load table '{}'", table.name())))?,
-            ),
+            TableSource::Hats(hats) => {
+                Arc::new(HatsTableProvider::new(hats.clone()).await.map_err(|e| {
+                    DataFusionError::from(e)
+                        .context(format!("Cannot load table '{}'", table.name()))
+                })?)
+            }
             TableSource::TapSchema => {
                 let batch = tap_schema.batch(table.name())?;
                 Arc::new(MemTable::try_new(

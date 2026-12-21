@@ -35,10 +35,9 @@ impl KnownTables {
     /// Loads the known tables' metadata, returns them with their HATS sources.
     pub(crate) async fn named_tables(&self) -> DFResult<Vec<NamedTable>> {
         try_join_all(self.tables.iter().map(|(name, hats)| async move {
-            let metadata = hats
-                .metadata()
-                .await
-                .map_err(|e| e.context(format!("Cannot load table '{name}'")))?;
+            let metadata = hats.metadata().await.map_err(|e| {
+                DataFusionError::from(e).context(format!("Cannot load table '{name}'"))
+            })?;
             Ok::<_, DataFusionError>(NamedTable::new(
                 name.clone(),
                 metadata,

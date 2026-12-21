@@ -425,13 +425,22 @@ impl AdqlParser {
         Ok(simple)
     }
 
-    /// `[ ( <length> ) ]`
+    /// `[ ( <length> ) ]`, the length is greater than 0 by SQL-92 Section 6.1.
     fn parse_optional_length(&mut self) -> Result<Option<CharacterLength>> {
         if self.tokens.peek().token != Token::LParen {
             return Ok(None);
         }
-        let length = self.parenthesized(Self::parse_unsigned_decimal)?.value;
-        Ok(Some(CharacterLength::IntegerLength { length, unit: None }))
+        let length = self.parenthesized(Self::parse_unsigned_decimal)?;
+        if length.value == 0 {
+            return Err(error_at(
+                "Expected: a length greater than 0, found: 0",
+                length.span.start,
+            ));
+        }
+        Ok(Some(CharacterLength::IntegerLength {
+            length: length.value,
+            unit: None,
+        }))
     }
 }
 

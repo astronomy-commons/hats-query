@@ -247,7 +247,17 @@ fn cast() {
             &[(&format!("SELECT CAST(a AS {target}) FROM t"), "")],
         );
     }
-    assert_invalid_in(AdqlVersion::V2_1, &[("SELECT CAST(a, REAL) FROM t", "AS")]);
+    assert_invalid_in(
+        AdqlVersion::V2_1,
+        &[
+            ("SELECT CAST(a, REAL) FROM t", "AS"),
+            (
+                "SELECT CAST(a AS CHAR(0)) FROM t",
+                "Expected: a length greater than 0, found: 0 at Line: 1, Column: 23",
+            ),
+            ("SELECT CAST(a AS VARCHAR(00)) FROM t", "greater than 0"),
+        ],
+    );
 }
 
 #[test]

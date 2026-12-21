@@ -48,10 +48,13 @@ fn joins() {
         "SELECT * FROM ((a JOIN b USING(x)) JOIN c USING(x))",
         "SELECT * FROM ((a JOIN b USING(x)))",
         "SELECT * FROM ((SELECT * FROM a) AS b JOIN c USING(x))",
-        "SELECT * FROM (a JOIN b USING(x)) AS c",
         "SELECT * FROM a NATURAL JOIN b JOIN c USING(x)",
     ]);
     assert_invalid(&[
+        (
+            "SELECT * FROM (a JOIN b USING(x)) AS c",
+            "has one at Line: 1, Column: 35",
+        ),
         ("SELECT * FROM a JOIN b", "ON or USING"),
         ("SELECT * FROM a LEFT JOIN b WHERE a.x = 1", "ON or USING"),
         ("SELECT * FROM a JOIN b JOIN c ON b.x = c.x", "ON or USING"),
@@ -117,7 +120,7 @@ fn parenthesized_queries() {
     assert_invalid(&[
         ("SELECT * FROM ((SELECT * FROM a) JOIN b USING (x))", ""),
         ("SELECT * FROM ((SELECT * FROM a), b) AS c", ""),
-        ("SELECT * FROM ((a JOIN b USING (x)) c)", "must be a join"),
+        ("SELECT * FROM ((a JOIN b USING (x)) c)", "has no alias"),
     ]);
 }
 
@@ -130,7 +133,7 @@ fn joins_as_subqueries() {
         "a x LEFT JOIN b ON x.id = b.id",
         "c.s.a JOIN s.b USING(id) JOIN d USING(id)",
         "(a JOIN b USING(id)) FULL JOIN c USING(id)",
-        "(s.a x JOIN b USING(id)) AS y JOIN c USING(id)",
+        "(s.a x JOIN b USING(id)) JOIN c USING(id)",
         "(SELECT * FROM a) AS x NATURAL JOIN b",
         "((SELECT * FROM a) AS x NATURAL JOIN b) JOIN c USING(id)",
         "\"select\" AS \"join\" NATURAL JOIN b",

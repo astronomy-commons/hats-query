@@ -1,7 +1,7 @@
 //! The FROM clause: tables, derived tables and joins.
 
 use crate::adql::keywords::{ReservedKeyword, keyword};
-use crate::adql::parser::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
+use crate::adql::parser::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at};
 use crate::adql::parser::query::{SetOperand, select_all};
 use datafusion::sql::sqlparser::ast::{
     Ident, Join, JoinConstraint, JoinOperator, ObjectName, Query, TableAlias, TableFactor,
@@ -127,9 +127,8 @@ impl AdqlParser {
             self.parse_table_reference()?
         };
 
-        // A join with an alias is a derived table
-        let is_joined = !table.joins.is_empty()
-            || matches!(table.relation, TableFactor::NestedJoin { alias: None, .. });
+        let is_joined =
+            !table.joins.is_empty() || matches!(table.relation, TableFactor::NestedJoin { .. });
         if !is_joined {
             return self
                 .tokens
@@ -151,11 +150,17 @@ impl AdqlParser {
         })
     }
 
-    /// `( <joined_table> ) [ <correlation_specification> ]` after the parentheses
+    /// `( <joined_table> )` after the parentheses, which has no `<correlation_specification>`
     fn parse_nested_join(&mut self, table: Box<TableWithJoins>) -> Result<TableFactor> {
+        if self.peek_alias() {
+            return Err(error_at(
+                "A join in parentheses has no alias, only a table or a subquery has one",
+                self.tokens.location(),
+            ));
+        }
         Ok(TableFactor::NestedJoin {
             table_with_joins: table,
-            alias: self.parse_optional_table_alias()?,
+            alias: None,
         })
     }
 

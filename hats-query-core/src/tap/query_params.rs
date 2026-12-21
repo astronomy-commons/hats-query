@@ -1,7 +1,9 @@
 //! Parameters of TAP queries, see TAP 1.1 section 2.7 and DALI 1.1 section 3.
 
+use crate::CoreErrorKind;
 use crate::adql::is_regular_identifier;
 use mime::Mime;
+use snafu::{OptionExt as _, Snafu, ensure};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::str::FromStr;
@@ -109,8 +111,10 @@ impl TapQueryParamsBuilder {
             // FORMAT is the TAP 1.0 name of RESPONSEFORMAT
             "RESPONSEFORMAT" | "FORMAT" => self.response_format(value.parse()?),
             "MAXREC" => {
-                let maxrec = value.parse().map_err(|_| {
-                    TapQueryParamsError::invalid("MAXREC", value, "a non-negative integer")
+                let maxrec = value.parse().ok().context(InvalidSnafu {
+                    name: "MAXREC",
+                    value,
+                    expected: "a non-negative integer",
                 })?;
                 self.maxrec(maxrec)
             }
@@ -133,13 +137,14 @@ impl TapQueryParamsBuilder {
     ///
     /// Returns an error if it is blank or already set.
     fn query(&mut self, query: String) -> Result<(), TapQueryParamsError> {
-        if query.trim().is_empty() {
-            return Err(TapQueryParamsError::invalid(
-                "QUERY",
-                &query,
-                "a non-empty query",
-            ));
-        }
+        ensure!(
+            !query.trim().is_empty(),
+            InvalidSnafu {
+                name: "QUERY",
+                value: &query,
+                expected: "a non-empty query",
+            }
+        );
         set_once(&mut self.query, "QUERY", query)
     }
 
@@ -169,13 +174,14 @@ impl TapQueryParamsBuilder {
     /// Returns an error if it is longer than 64 characters, the DALI 1.1 section 3.4.6 limit, or
     /// already set.
     fn runid(&mut self, runid: String) -> Result<(), TapQueryParamsError> {
-        if runid.chars().count() > 64 {
-            return Err(TapQueryParamsError::invalid(
-                "RUNID",
-                &runid,
-                "at most 64 characters",
-            ));
-        }
+        ensure!(
+            runid.chars().count() <= 64,
+            InvalidSnafu {
+                name: "RUNID",
+                value: &runid,
+                expected: "at most 64 characters",
+            }
+        );
         set_once(&mut self.runid, "RUNID", runid)
     }
 
@@ -184,7 +190,10 @@ impl TapQueryParamsBuilder {
     /// Returns an error if a table with the same case-insensitive name is already added.
     fn upload(&mut self, upload: Upload) -> Result<(), TapQueryParamsError> {
         match self.uploads.entry(upload.table_name.to_ascii_lowercase()) {
-            Entry::Occupied(_) => Err(TapQueryParamsError::DuplicateUpload(upload.table_name)),
+            Entry::Occupied(_) => DuplicateUploadSnafu {
+                table: upload.table_name,
+            }
+            .fail(),
             Entry::Vacant(entry) => {
                 entry.insert(upload);
                 Ok(())
@@ -197,8 +206,8 @@ impl TapQueryParamsBuilder {
     /// Returns an error if the query language or text is missing.
     fn build(self) -> Result<TapQueryParams, TapQueryParamsError> {
         Ok(TapQueryParams {
-            lang: self.lang.ok_or(TapQueryParamsError::Missing("LANG"))?,
-            query: self.query.ok_or(TapQueryParamsError::Missing("QUERY"))?,
+            lang: self.lang.context(MissingSnafu { name: "LANG" })?,
+            query: self.query.context(MissingSnafu { name: "QUERY" })?,
             response_format: self.response_format.unwrap_or_default(),
             maxrec: self.maxrec,
             runid: self.runid,
@@ -223,11 +232,12 @@ impl FromStr for QueryLanguage {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "ADQL" | "ADQL-2.1" => Ok(Self::Adql),
-            _ => Err(TapQueryParamsError::invalid(
-                "LANG",
+            _ => InvalidSnafu {
+                name: "LANG",
                 value,
-                "ADQL or ADQL-2.1",
-            )),
+                expected: "ADQL or ADQL-2.1",
+            }
+            .fail(),
         }
     }
 }
@@ -264,16 +274,16 @@ impl FromStr for ResponseFormat {
     /// "serialization=BINARY2" and "charset=UTF-8".
     /// Returns an error for other values, including the formats not implemented yet.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if value == "votable" || Self::is_votable_binary2_mime(value) {
-            Ok(Self::VotableBinary2)
-        } else {
-            Err(TapQueryParamsError::invalid(
-                "RESPONSEFORMAT",
+        ensure!(
+            value == "votable" || Self::is_votable_binary2_mime(value),
+            InvalidSnafu {
+                name: "RESPONSEFORMAT",
                 value,
-                "votable, application/x-votable+xml or text/xml, the MIME types may only have \
-                the serialization=BINARY2 and charset=UTF-8 parameters",
-            ))
-        }
+                expected: "votable, application/x-votable+xml or text/xml, the MIME types may \
+                    only have the serialization=BINARY2 and charset=UTF-8 parameters",
+            }
+        );
+        Ok(Self::VotableBinary2)
     }
 }
 
@@ -314,14 +324,12 @@ impl FromStr for Upload {
                     source: UploadSource::from_uri(uri)?,
                 })
             })
-            .ok_or_else(|| {
-                TapQueryParamsError::invalid(
-                    "UPLOAD",
-                    value,
-                    "<table name>,<URI>, where the table name is an ADQL regular identifier: \
-                    Latin letters, digits and underscores, starting with a letter, not a reserved \
-                    keyword",
-                )
+            .context(InvalidSnafu {
+                name: "UPLOAD",
+                value,
+                expected: "<table name>,<URI>, where the table name is an ADQL regular \
+                    identifier: Latin letters, digits and underscores, starting with a letter, not \
+                    a reserved keyword",
             })
     }
 }
@@ -363,23 +371,30 @@ fn set_once<T>(
     name: &'static str,
     value: T,
 ) -> Result<(), TapQueryParamsError> {
-    if slot.replace(value).is_some() {
-        return Err(TapQueryParamsError::Repeated(name));
-    }
+    ensure!(slot.replace(value).is_none(), RepeatedSnafu { name });
     Ok(())
 }
 
 /// Invalid set of TAP query parameters.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+///
+/// It has no location: it is about the request, not the code, and is compared in tests.
+#[derive(Debug, Clone, PartialEq, Eq, Snafu)]
+#[snafu(visibility(pub(crate)))]
 pub enum TapQueryParamsError {
-    /// Absent required parameter, with its name.
-    #[error("Parameter {0} is required")]
-    Missing(&'static str),
-    /// Single-valued parameter given more than once, with its name.
-    #[error("Parameter {0} is given more than once, but takes a single value")]
-    Repeated(&'static str),
+    /// Absent required parameter.
+    #[snafu(display("Parameter {name} is required"))]
+    Missing {
+        /// Parameter name.
+        name: &'static str,
+    },
+    /// Single-valued parameter given more than once.
+    #[snafu(display("Parameter {name} is given more than once, but takes a single value"))]
+    Repeated {
+        /// Parameter name.
+        name: &'static str,
+    },
     /// Parameter value outside the allowed ones.
-    #[error("Parameter {name} has invalid value '{value}', expected {expected}")]
+    #[snafu(display("Parameter {name} has invalid value '{value}', expected {expected}"))]
     Invalid {
         /// Parameter name.
         name: &'static str,
@@ -389,21 +404,20 @@ pub enum TapQueryParamsError {
         expected: &'static str,
     },
     /// Uploaded table name given by more than one UPLOAD, case-insensitively.
-    #[error(
-        "Table name '{0}' is given by more than one UPLOAD parameter, table names must differ \
-        case-insensitively"
-    )]
-    DuplicateUpload(String),
+    #[snafu(display(
+        "Table name '{table}' is given by more than one UPLOAD parameter, table names must \
+        differ case-insensitively"
+    ))]
+    DuplicateUpload {
+        /// Table name, as given by the second UPLOAD.
+        table: String,
+    },
 }
 
 impl TapQueryParamsError {
-    /// Invalid `value` of the parameter `name`, which should be `expected`.
-    fn invalid(name: &'static str, value: &str, expected: &'static str) -> Self {
-        Self::Invalid {
-            name,
-            value: value.to_owned(),
-            expected,
-        }
+    /// Category of the error, always invalid user input.
+    pub fn kind(&self) -> CoreErrorKind {
+        CoreErrorKind::InvalidInput
     }
 }
 

@@ -4,6 +4,7 @@
 use crate::arrow_votable::VoError;
 use crate::hats::HatsError;
 use crate::store::StoreError;
+use crate::tap::TapError;
 use datafusion::arrow::error::ArrowError;
 use datafusion::error::DataFusionError;
 use datafusion::object_store;
@@ -58,6 +59,11 @@ pub enum CoreError {
         /// The error itself.
         source: VoError,
     },
+    /// Error of the TAP tables, transparent.
+    Tap {
+        /// The error itself.
+        source: TapError,
+    },
 }
 
 impl CoreError {
@@ -69,6 +75,7 @@ impl CoreError {
             Self::Store { source } => source.kind(),
             Self::Hats { source } => source.kind(),
             Self::Vo { source } => source.kind(),
+            Self::Tap { source } => source.kind(),
         }
     }
 
@@ -240,6 +247,7 @@ impl fmt::Display for CoreError {
             Self::Store { source } => source.fmt(f),
             Self::Hats { source } => source.fmt(f),
             Self::Vo { source } => source.fmt(f),
+            Self::Tap { source } => source.fmt(f),
         }
     }
 }
@@ -252,6 +260,7 @@ impl std::error::Error for CoreError {
             Self::Store { source } => source.source(),
             Self::Hats { source } => source.source(),
             Self::Vo { source } => source.source(),
+            Self::Tap { source } => source.source(),
         }
     }
 }
@@ -262,6 +271,12 @@ impl From<VoError> for CoreError {
     }
 }
 
+impl From<TapError> for CoreError {
+    fn from(source: TapError) -> Self {
+        Self::Tap { source }
+    }
+}
+
 impl From<StoreError> for CoreError {
     fn from(source: StoreError) -> Self {
         Self::Store { source }
@@ -269,12 +284,8 @@ impl From<StoreError> for CoreError {
 }
 
 impl From<HatsError> for CoreError {
-    /// Unwraps errors of other modules [HatsError] carries.
     fn from(source: HatsError) -> Self {
-        match source {
-            HatsError::Core { source } => *source,
-            source => Self::Hats { source },
-        }
+        Self::Hats { source }
     }
 }
 

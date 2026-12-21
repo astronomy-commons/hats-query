@@ -38,12 +38,3 @@ fn travels_through_datafusion() {
         }
     ));
 }
-
-#[test]
-fn unwraps_other_modules() {
-    let error = HatsError::from(DataFusionError::Plan("x".to_owned()));
-    assert!(matches!(
-        CoreError::from(error),
-        CoreError::DataFusion { .. }
-    ));
-}

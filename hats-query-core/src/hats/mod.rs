@@ -1,5 +1,5 @@
 mod catalog;
-mod error;
+pub(crate) mod error;
 mod properties;
 mod table_provider;
 

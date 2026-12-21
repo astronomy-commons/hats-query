@@ -1,5 +1,6 @@
 //! Errors of HATS catalogs and collections.
 
+use crate::arrow_votable::VoError;
 use crate::store::StoreError;
 use crate::{CoreError, CoreErrorKind};
 use datafusion::error::DataFusionError;
@@ -106,9 +107,9 @@ pub enum HatsError {
     /// Error shared by concurrent callers of a cached initialization, transparent.
     #[snafu(transparent)]
     Shared { source: Arc<HatsError> },
-    /// Error of other modules, transparent.
+    /// Error of the column metadata, transparent.
     #[snafu(transparent)]
-    Core { source: Box<CoreError> },
+    Vo { source: VoError },
 }
 
 impl HatsError {
@@ -126,16 +127,7 @@ impl HatsError {
             Self::MissingPropertiesFile { .. } => CoreErrorKind::NotFound,
             Self::ReadSchema { source, .. } | Self::Store { source } => source.kind(),
             Self::Shared { source } => source.kind(),
-            Self::Core { source } => source.kind(),
-        }
-    }
-}
-
-impl From<DataFusionError> for HatsError {
-    #[track_caller]
-    fn from(error: DataFusionError) -> Self {
-        Self::Core {
-            source: Box::new(error.into()),
+            Self::Vo { source } => source.kind(),
         }
     }
 }

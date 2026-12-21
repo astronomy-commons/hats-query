@@ -1984,7 +1984,6 @@ dependencies = [
  "serde",
  "snafu",
  "tempfile",
- "thiserror",
  "tokio",
  "tracing",
  "url",

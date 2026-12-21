@@ -40,7 +40,7 @@ impl Engine {
     /// Queryable tables: the known tables and the TAP_SCHEMA tables, grouped by schema.
     pub async fn table_set(&self) -> DFResult<TableSet> {
         let known = self.tables.named_tables().await?;
-        TableSet::new(known.into_iter().chain(tap_schema_tables()))
+        Ok(TableSet::new(known.into_iter().chain(tap_schema_tables()))?)
     }
 
     async fn ctx(&self) -> DFResult<&SessionContext> {

@@ -2,7 +2,7 @@
 
 use crate::adql::features::{AdqlFeature, AdqlFeatures};
 use crate::adql::keywords::is_reserved_keyword;
-use crate::adql::keywords::{ReservedKeyword, keyword};
+use crate::adql::keywords::keyword;
 use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
 use crate::adql::parser::tokens::Tokens;
 use crate::adql::version::AdqlVersion;
@@ -125,20 +125,15 @@ impl AdqlParser {
         Err(error_at(message, location))
     }
 
-    /// Consumes the next token if it is the keyword of the optional feature, returns whether it is.
+    /// Consumes the next token if it is the keyword of the optional feature, which is its name,
+    /// returns whether it is.
     ///
-    /// Returns an error if the feature is not allowed, see [`Self::require_feature`], or the
-    /// keyword is not reserved in the version of the query. Must be used only where nothing else is
-    /// valid, since the word may be a name in earlier versions.
-    pub(super) fn consume_feature(
-        &mut self,
-        feature: AdqlFeature,
-        keyword: ReservedKeyword,
-    ) -> Result<bool> {
+    /// Returns an error if the feature is not allowed, see [`Self::require_feature`]. Must be used
+    /// only where nothing else is valid, since the word may be a name in earlier versions.
+    pub(super) fn consume_feature(&mut self, feature: AdqlFeature) -> Result<bool> {
         let location = self.tokens.location();
-        let consumed = self.tokens.consume_word_of(keyword);
+        let consumed = self.tokens.consume_word(feature.name());
         if consumed {
-            self.require(keyword.since, feature.name(), location)?;
             self.require_feature(feature, location)?;
         }
         Ok(consumed)

@@ -91,12 +91,8 @@ impl Tokens {
 
     /// Whether the token is the keyword, which is reserved in the version of the query.
     fn is_keyword(&self, token: &Token, keyword: ReservedKeyword) -> bool {
-        keyword.since <= self.version && Self::is_word_of(token, keyword)
-    }
-
-    /// Whether the token is the word of the keyword, whether it is reserved or not.
-    fn is_word_of(token: &Token, keyword: ReservedKeyword) -> bool {
-        matches!(token, Token::Word(word) if word.keyword == keyword.keyword)
+        keyword.since() <= self.version
+            && matches!(token, Token::Word(word) if word.keyword == keyword.keyword())
     }
 
     pub(super) fn peek_keyword(&self, keyword: ReservedKeyword) -> bool {
@@ -120,12 +116,15 @@ impl Tokens {
         consumed
     }
 
-    /// Consumes the next token if it is the word of the keyword, even in versions of ADQL which
-    /// don't reserve it, returns whether it is.
+    /// Consumes the next token if it is the unquoted word, in any letter case, even if it is not
+    /// reserved in the version of the query, returns whether it is.
     ///
     /// It is for errors about keywords of later versions, which may be names in the query.
-    pub(super) fn consume_word_of(&mut self, keyword: ReservedKeyword) -> bool {
-        let consumed = Self::is_word_of(&self.peek().token, keyword);
+    pub(super) fn consume_word(&mut self, expected: &str) -> bool {
+        let consumed = matches!(
+            &self.peek().token,
+            Token::Word(Word { value, quote_style: None, .. }) if value.eq_ignore_ascii_case(expected)
+        );
         if consumed {
             self.advance();
         }
@@ -137,7 +136,7 @@ impl Tokens {
         if self.consume_keyword(keyword) {
             Ok(())
         } else {
-            self.unexpected(&format!("{:?}", keyword.keyword))
+            self.unexpected(keyword.name())
         }
     }
 

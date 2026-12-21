@@ -43,7 +43,9 @@ fn reserved_in_any_case() {
 
 #[test]
 fn keyword_versions() {
-    assert_eq!(keyword!(SELECT).since, AdqlVersion::V2_0);
-    assert_eq!(keyword!(OFFSET).since, AdqlVersion::V2_1);
-    assert_eq!(keyword!(OFFSET).keyword, Keyword::OFFSET);
+    assert_eq!(keyword!(SELECT).since(), AdqlVersion::V2_0);
+    assert_eq!(keyword!(OFFSET).since(), AdqlVersion::V2_1);
+    assert_eq!(keyword!(OFFSET).keyword(), Keyword::OFFSET);
+    assert_eq!(keyword!(OFFSET).name(), "OFFSET");
+    assert_eq!(keyword!(CURRENT_DATE).name(), "CURRENT_DATE");
 }

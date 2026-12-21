@@ -51,7 +51,7 @@ const SELECT_KEYWORDS: &[ReservedKeyword] = &[keyword!(SELECT), keyword!(WITH)];
 impl AdqlParser {
     /// `<query_specification>`
     pub(super) fn parse_query_specification(&mut self) -> Result<Query> {
-        let with = if self.consume_feature(AdqlFeature::With, keyword!(WITH))? {
+        let with = if self.consume_feature(AdqlFeature::With)? {
             // RECURSIVE is not reserved, so it may also be a name
             if unquoted_word(&self.tokens.peek().token)
                 .is_some_and(|word| word.eq_ignore_ascii_case("RECURSIVE"))
@@ -135,9 +135,9 @@ impl AdqlParser {
         self.chain(
             first,
             |parser| {
-                let op = if parser.consume_feature(AdqlFeature::Union, keyword!(UNION))? {
+                let op = if parser.consume_feature(AdqlFeature::Union)? {
                     SetOperator::Union
-                } else if parser.consume_feature(AdqlFeature::Except, keyword!(EXCEPT))? {
+                } else if parser.consume_feature(AdqlFeature::Except)? {
                     SetOperator::Except
                 } else {
                     return Ok(None);
@@ -162,7 +162,7 @@ impl AdqlParser {
             left,
             |parser| {
                 Ok(parser
-                    .consume_feature(AdqlFeature::Intersect, keyword!(INTERSECT))?
+                    .consume_feature(AdqlFeature::Intersect)?
                     .then(|| parser.parse_set_quantifier()))
             },
             Self::parse_query_set_primary,
@@ -348,7 +348,7 @@ impl AdqlParser {
 
     /// `[ <offset_clause> ]`
     fn parse_optional_offset(&mut self) -> Result<Option<Offset>> {
-        if !self.consume_feature(AdqlFeature::Offset, keyword!(OFFSET))? {
+        if !self.consume_feature(AdqlFeature::Offset)? {
             return Ok(None);
         }
         Ok(Some(Offset {

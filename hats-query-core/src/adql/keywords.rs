@@ -4,7 +4,7 @@
 //! search; that they are sorted and written in upper case is checked at compile time.
 
 use crate::adql::version::AdqlVersion;
-use datafusion::sql::sqlparser::keywords::Keyword;
+use datafusion::sql::sqlparser::keywords::{ALL_KEYWORDS, ALL_KEYWORDS_INDEX, Keyword};
 use std::cmp::Ordering;
 
 /// ADQL 2.1 Section 2.1.3 "SQL reserved keywords", the same in ADQL 2.0. Without END-EXEC, which
@@ -307,28 +307,53 @@ pub(super) fn is_reserved_keyword(name: &str, version: AdqlVersion) -> bool {
 /// regular identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReservedKeyword {
-    pub(super) keyword: Keyword,
-    pub(super) since: AdqlVersion,
+    keyword: Keyword,
+    since: AdqlVersion,
 }
 
 impl ReservedKeyword {
-    /// Panics unless `name` is reserved, it must be the name of `keyword`.
-    #[doc(hidden)]
-    pub(super) const fn new(keyword: Keyword, name: &str) -> Self {
-        let Some(since) = reserved_since(name) else {
+    /// Panics unless ADQL reserves the keyword, use [`keyword!`] to check it at compile time.
+    pub(super) const fn new(keyword: Keyword) -> Self {
+        let Some(since) = reserved_since(keyword_name(keyword)) else {
             panic!("the keyword is not reserved by ADQL");
         };
         Self { keyword, since }
     }
+
+    pub(super) const fn keyword(self) -> Keyword {
+        self.keyword
+    }
+
+    /// The first version of ADQL which reserves the keyword.
+    pub(super) const fn since(self) -> AdqlVersion {
+        self.since
+    }
+
+    /// The keyword in upper case.
+    pub(super) const fn name(self) -> &'static str {
+        keyword_name(self.keyword)
+    }
 }
 
-/// The [`ReservedKeyword`] of the given name, it doesn't compile unless the name is reserved.
+/// The name of the keyword, as sqlparser has it.
+const fn keyword_name(keyword: Keyword) -> &'static str {
+    // `ALL_KEYWORDS` are in the order of `Keyword`, which starts with `NoKeyword`
+    let Some(index) = (keyword as usize).checked_sub(1) else {
+        panic!("NoKeyword is not a keyword");
+    };
+    assert!(
+        ALL_KEYWORDS_INDEX[index] as usize == keyword as usize,
+        "sqlparser changed the order of keywords"
+    );
+    ALL_KEYWORDS[index]
+}
+
+/// The [`ReservedKeyword`], it doesn't compile unless ADQL reserves the keyword.
 macro_rules! keyword {
     ($name:ident) => {
         const {
             $crate::adql::keywords::ReservedKeyword::new(
                 ::datafusion::sql::sqlparser::keywords::Keyword::$name,
-                stringify!($name),
             )
         }
     };

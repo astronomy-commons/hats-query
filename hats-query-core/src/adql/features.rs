@@ -3,6 +3,7 @@
 //! A service declares the features it supports in its capabilities, and the parser rejects queries
 //! with other ones.
 
+use crate::adql::keywords::reserved_since;
 use crate::adql::version::AdqlVersion;
 
 /// Defines [`AdqlFeature`], so its names, types and the list of all features can't diverge.
@@ -106,6 +107,20 @@ impl FeatureType {
         }
     }
 }
+
+// Names of features are reserved, so they are never names in queries of their versions, which
+// lets the parser find the features which are keywords by their names
+const _: () = {
+    let mut i = 0;
+    while i < AdqlFeature::ALL.len() {
+        let feature = AdqlFeature::ALL[i];
+        match reserved_since(feature.name()) {
+            Some(since) => assert!(since as u8 <= feature.since() as u8),
+            None => panic!("the name of the feature is not reserved"),
+        }
+        i += 1;
+    }
+};
 
 /// A set of optional features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

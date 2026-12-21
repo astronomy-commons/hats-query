@@ -333,7 +333,7 @@ impl AdqlParser {
                     pattern,
                     escape_char: None,
                 }
-            } else if self.consume_feature(AdqlFeature::Ilike, keyword!(ILIKE))? {
+            } else if self.consume_feature(AdqlFeature::Ilike)? {
                 let (expr, pattern) = self.parse_like_operands(left)?;
                 Expr::ILike {
                     negated,

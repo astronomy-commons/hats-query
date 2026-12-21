@@ -4,6 +4,7 @@ use crate::adql::lower::lower;
 use crate::adql::options::AdqlOptions;
 use crate::adql::parser::parse_adql;
 use datafusion::common::Result as DFResult;
+use datafusion::common::config::SqlParserOptions;
 use datafusion::execution::SessionState;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::*;
@@ -31,19 +32,49 @@ async fn adql_query_to_plan(
 
 /// The state of the session, with the options of DataFusion's SQL planner which ADQL requires.
 ///
-/// The other options don't change what a query means: the order of nulls is not defined by ADQL,
-/// and string types change only how strings are stored.
+/// The options are shared by states of the session, so they are copied only if they change.
 fn adql_state(session_context: &SessionContext) -> SessionState {
     let mut state = session_context.state();
-    let options = &mut state.config_mut().options_mut().sql_parser;
-    // ADQL 2.1 Section 2.1.5: regular identifiers are case-insensitive, DataFusion folds them to
-    // lower case, see `fold_regular_identifier`
-    options.enable_ident_normalization = true;
-    // ADQL 2.1 Section 4.7: the length of CHAR and VARCHAR may be given in CAST
-    options.support_varchar_with_length = true;
-    // Numbers with a fraction are DOUBLE PRECISION, not decimals, which compute differently
-    options.parse_float_as_decimal = false;
+    let options = &state.config().options().sql_parser;
+    let required = adql_sql_parser_options(options);
+    if *options != required {
+        state.config_mut().options_mut().sql_parser = required;
+    }
     state
+}
+
+/// The options of DataFusion's SQL planner which ADQL requires.
+///
+/// All of them are listed, so a new option of DataFusion is not missed.
+fn adql_sql_parser_options(options: &SqlParserOptions) -> SqlParserOptions {
+    let SqlParserOptions {
+        // Set below
+        parse_float_as_decimal: _,
+        enable_ident_normalization: _,
+        support_varchar_with_length: _,
+        // Options of DataFusion's SQL parser, which is not used
+        enable_options_value_normalization: _,
+        dialect: _,
+        recursion_limit: _,
+        // They change how strings are stored, but not their values
+        map_string_types_to_utf8view: _,
+        // The places of plan nodes in the query, for diagnostics
+        collect_spans: _,
+        // ADQL doesn't define the order of nulls
+        default_null_ordering: _,
+        // Only orderings which can't change the result are removed
+        enable_subquery_sort_elimination: _,
+    } = options;
+    SqlParserOptions {
+        // ADQL 2.1 Section 2.1.5: regular identifiers are case-insensitive, DataFusion folds them
+        // to lower case, see `fold_regular_identifier`
+        enable_ident_normalization: true,
+        // ADQL 2.1 Section 4.7: the length of CHAR and VARCHAR may be given in CAST
+        support_varchar_with_length: true,
+        // Numbers with a fraction are DOUBLE PRECISION, not decimals, which compute differently
+        parse_float_as_decimal: false,
+        ..options.clone()
+    }
 }
 
 /// ADQL counterpart of [`SessionContext::sql`]

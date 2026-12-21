@@ -359,3 +359,21 @@ async fn sql_planner_options() {
         &datafusion::arrow::datatypes::DataType::Float64
     );
 }
+
+/// Options of the session are copied only if they are not the ones ADQL requires.
+#[test]
+fn shared_options() {
+    let ctx = context();
+    let options = Arc::clone(ctx.state().config().options());
+    assert!(Arc::ptr_eq(adql_state(&ctx).config().options(), &options));
+
+    let mut config = SessionConfig::new();
+    config.options_mut().sql_parser.parse_float_as_decimal = true;
+    let ctx = context_with_config(config);
+    let state = adql_state(&ctx);
+    assert!(!Arc::ptr_eq(
+        state.config().options(),
+        ctx.state().config().options()
+    ));
+    assert!(!state.config().options().sql_parser.parse_float_as_decimal);
+}

@@ -2,11 +2,11 @@
 
 use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
 use super::query::{SetOperand, select_all};
+use crate::adql::keywords::{ReservedKeyword, keyword};
 use datafusion::sql::sqlparser::ast::{
     Ident, Join, JoinConstraint, JoinOperator, ObjectName, Query, TableAlias, TableFactor,
     TableWithJoins,
 };
-use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::tokenizer::Token;
 
 /// Content of parentheses in the FROM clause.
@@ -17,14 +17,14 @@ enum Parenthesized {
     JoinedTable(Box<TableWithJoins>),
 }
 
-/// Keywords which may follow the first table of a `<joined_table>`, all of them are reserved.
-const JOIN_KEYWORDS: &[Keyword] = &[
-    Keyword::NATURAL,
-    Keyword::INNER,
-    Keyword::LEFT,
-    Keyword::RIGHT,
-    Keyword::FULL,
-    Keyword::JOIN,
+/// Keywords which may follow the first table of a `<joined_table>`.
+const JOIN_KEYWORDS: &[ReservedKeyword] = &[
+    keyword!(NATURAL),
+    keyword!(INNER),
+    keyword!(LEFT),
+    keyword!(RIGHT),
+    keyword!(FULL),
+    keyword!(JOIN),
 ];
 
 impl AdqlParser {
@@ -180,9 +180,9 @@ impl AdqlParser {
 
     /// `<qualified_join>` after the first table
     fn parse_join(&mut self) -> Result<Join> {
-        let is_natural = self.tokens.consume_keyword(Keyword::NATURAL);
+        let is_natural = self.tokens.consume_keyword(keyword!(NATURAL));
         let join_operator = self.parse_join_type();
-        self.tokens.expect_keyword(Keyword::JOIN)?;
+        self.tokens.expect_keyword(keyword!(JOIN))?;
         let mut relation = self.parse_table_factor()?;
 
         let constraint = if is_natural {
@@ -212,18 +212,18 @@ impl AdqlParser {
         type Constructor = fn(JoinConstraint) -> JoinOperator;
 
         let (short, with_outer): (Constructor, Constructor) =
-            if self.tokens.consume_keyword(Keyword::INNER) {
+            if self.tokens.consume_keyword(keyword!(INNER)) {
                 return JoinOperator::Inner;
-            } else if self.tokens.consume_keyword(Keyword::LEFT) {
+            } else if self.tokens.consume_keyword(keyword!(LEFT)) {
                 (JoinOperator::Left, JoinOperator::LeftOuter)
-            } else if self.tokens.consume_keyword(Keyword::RIGHT) {
+            } else if self.tokens.consume_keyword(keyword!(RIGHT)) {
                 (JoinOperator::Right, JoinOperator::RightOuter)
-            } else if self.tokens.consume_keyword(Keyword::FULL) {
+            } else if self.tokens.consume_keyword(keyword!(FULL)) {
                 (JoinOperator::FullOuter, JoinOperator::FullOuter)
             } else {
                 return JoinOperator::Join;
             };
-        if self.tokens.consume_keyword(Keyword::OUTER) {
+        if self.tokens.consume_keyword(keyword!(OUTER)) {
             with_outer
         } else {
             short
@@ -232,10 +232,10 @@ impl AdqlParser {
 
     /// `<join_specification>`
     fn parse_join_specification(&mut self) -> Result<JoinConstraint> {
-        if self.tokens.consume_keyword(Keyword::ON) {
+        if self.tokens.consume_keyword(keyword!(ON)) {
             return Ok(JoinConstraint::On(self.parse_search_condition()?));
         }
-        if self.tokens.consume_keyword(Keyword::USING) {
+        if self.tokens.consume_keyword(keyword!(USING)) {
             let columns = self.parenthesized(|parser| {
                 parser.comma_separated(|parser| parser.parse_identifier("a column name"))
             })?;

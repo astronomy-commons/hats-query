@@ -6,13 +6,13 @@
 
 use super::adql_parser::{AdqlParser, Result, error_at, unquoted_word};
 use super::expression::{Expression, ExpressionKind};
-use crate::adql::identifier::is_reserved_keyword;
+use crate::adql::keywords::is_reserved_keyword;
+use crate::adql::keywords::keyword;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{
     CastKind, CharacterLength, DataType, DuplicateTreatment, Expr, Function, FunctionArg,
     FunctionArgExpr, FunctionArgumentList, FunctionArguments, Ident, ObjectName, TimezoneInfo,
 };
-use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::tokenizer::{Location, Token};
 
 /// A function defined by the standard, except for those with a special syntax.
@@ -343,9 +343,9 @@ impl AdqlParser {
     /// `<general_set_function>` after its name: `([ DISTINCT | ALL ] value)`
     fn parse_aggregate(&mut self, name: Ident) -> Result<Expression> {
         let (duplicate_treatment, value) = self.parenthesized(|parser| {
-            let duplicate_treatment = if parser.tokens.consume_keyword(Keyword::DISTINCT) {
+            let duplicate_treatment = if parser.tokens.consume_keyword(keyword!(DISTINCT)) {
                 Some(DuplicateTreatment::Distinct)
-            } else if parser.tokens.consume_keyword(Keyword::ALL) {
+            } else if parser.tokens.consume_keyword(keyword!(ALL)) {
                 Some(DuplicateTreatment::All)
             } else {
                 None
@@ -366,7 +366,7 @@ impl AdqlParser {
         self.require(AdqlVersion::V2_1, "CAST", location)?;
         let expr = self.parenthesized(|parser| {
             let value = parser.parse_value_expression()?;
-            parser.tokens.expect_keyword(Keyword::AS)?;
+            parser.tokens.expect_keyword(keyword!(AS))?;
             Ok(Expr::Cast {
                 kind: CastKind::Cast,
                 expr: Box::new(value),
@@ -397,7 +397,7 @@ impl AdqlParser {
             }
             "DOUBLE" => {
                 self.tokens.advance();
-                self.tokens.expect_keyword(Keyword::PRECISION)?;
+                self.tokens.expect_keyword(keyword!(PRECISION))?;
                 return Ok(DataType::DoublePrecision);
             }
             "SMALLINT" => DataType::SmallInt(None),

@@ -1,11 +1,11 @@
 //! The parser and the helpers shared by all parts of the grammar.
 
 use super::tokens::Tokens;
-use crate::adql::identifier::is_reserved_keyword;
+use crate::adql::keywords::is_reserved_keyword;
+use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::options::{AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{Ident, Query};
-use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::parser::ParserError;
 use datafusion::sql::sqlparser::tokenizer::{Location, Token, Word};
 use recursive::recursive;
@@ -20,7 +20,7 @@ pub(super) type Result<T> = std::result::Result<T, ParserError>;
 /// TOP is returned as LIMIT, which has the same meaning, but is supported by DataFusion.
 pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Query> {
     let mut parser = AdqlParser {
-        tokens: Tokens::new(query)?,
+        tokens: Tokens::new(query, options.version)?,
         version: options.version,
         function_prefixes: options.function_prefixes,
         max_operations: options.limits.max_operations,
@@ -90,16 +90,18 @@ impl AdqlParser {
     /// Consumes the next token if it is the given keyword, returns whether it is.
     ///
     /// Returns an error if the keyword requires a later version of ADQL than the query is written
-    /// in. Must be used only where nothing else is valid, since it may be not reserved there.
+    /// in, either because it is reserved or allowed there since that version. Must be used only
+    /// where nothing else is valid, since the word may be a name in earlier versions.
     pub(super) fn consume_keyword_since(
         &mut self,
         version: AdqlVersion,
-        keyword: Keyword,
+        keyword: ReservedKeyword,
     ) -> Result<bool> {
         let location = self.tokens.location();
-        let consumed = self.tokens.consume_keyword(keyword);
+        let consumed = self.tokens.consume_word_of(keyword);
         if consumed {
-            self.require(version, &keyword.to_string(), location)?;
+            let since = version.max(keyword.since);
+            self.require(since, &format!("{:?}", keyword.keyword), location)?;
         }
         Ok(consumed)
     }
@@ -232,7 +234,7 @@ impl AdqlParser {
 
     /// Whether the next token starts `[ AS ] <identifier>`.
     pub(super) fn peek_alias(&self) -> bool {
-        self.tokens.peek_keyword(Keyword::AS) || self.peek_identifier()
+        self.tokens.peek_keyword(keyword!(AS)) || self.peek_identifier()
     }
 
     /// `[ AS ] <identifier>`, returns whether AS is given and the identifier.
@@ -240,7 +242,7 @@ impl AdqlParser {
         if !self.peek_alias() {
             return Ok(None);
         }
-        let explicit = self.tokens.consume_keyword(Keyword::AS);
+        let explicit = self.tokens.consume_keyword(keyword!(AS));
         Ok(Some((explicit, self.parse_identifier("an alias")?)))
     }
 

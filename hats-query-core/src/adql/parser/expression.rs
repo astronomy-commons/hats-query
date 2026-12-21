@@ -1,9 +1,9 @@
 //! Search conditions and value expressions.
 
 use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at, is_unsigned_decimal};
+use crate::adql::keywords::keyword;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{BinaryOperator, Expr, UnaryOperator, Value, ValueWithSpan};
-use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token};
 
 /// What an expression is in the ADQL grammar, it defines where the expression is allowed.
@@ -279,7 +279,7 @@ impl AdqlParser {
             |parser| {
                 Ok(parser
                     .tokens
-                    .consume_keyword(Keyword::OR)
+                    .consume_keyword(keyword!(OR))
                     .then_some(BinaryOperator::Or))
             },
             Self::parse_boolean_term,
@@ -295,7 +295,7 @@ impl AdqlParser {
             |parser| {
                 Ok(parser
                     .tokens
-                    .consume_keyword(Keyword::AND)
+                    .consume_keyword(keyword!(AND))
                     .then_some(BinaryOperator::And))
             },
             Self::parse_boolean_factor,
@@ -306,7 +306,7 @@ impl AdqlParser {
     /// `<boolean_factor>` or `<value_expression>`
     fn parse_boolean_factor(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
-        if !self.tokens.consume_keyword(Keyword::NOT) {
+        if !self.tokens.consume_keyword(keyword!(NOT)) {
             return self.parse_predicate();
         }
         let expr = match self.parse_predicate()?.into_condition()? {
@@ -328,7 +328,7 @@ impl AdqlParser {
     /// `<predicate>`, `<value_expression>` or `<search_condition>` in parentheses
     fn parse_predicate(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
-        if self.tokens.consume_keyword(Keyword::EXISTS) {
+        if self.tokens.consume_keyword(keyword!(EXISTS)) {
             let expr = Expr::Exists {
                 subquery: self.parse_subquery()?,
                 negated: false,
@@ -338,15 +338,15 @@ impl AdqlParser {
         let left = self.parse_operand()?;
         let expr = if let Some(op) = self.parse_comparison_operator() {
             binary(left.into_value()?, op, self.parse_value_expression()?)
-        } else if self.tokens.consume_keyword(Keyword::IS) {
+        } else if self.tokens.consume_keyword(keyword!(IS)) {
             self.parse_is_null(left)?
         } else {
-            let negated = self.tokens.consume_keyword(Keyword::NOT);
-            if self.tokens.consume_keyword(Keyword::BETWEEN) {
+            let negated = self.tokens.consume_keyword(keyword!(NOT));
+            if self.tokens.consume_keyword(keyword!(BETWEEN)) {
                 self.parse_between(left, negated)?
-            } else if self.tokens.consume_keyword(Keyword::IN) {
+            } else if self.tokens.consume_keyword(keyword!(IN)) {
                 self.parse_in(left, negated)?
-            } else if self.tokens.consume_keyword(Keyword::LIKE) {
+            } else if self.tokens.consume_keyword(keyword!(LIKE)) {
                 let (expr, pattern) = self.parse_like_operands(left)?;
                 Expr::Like {
                     negated,
@@ -355,7 +355,7 @@ impl AdqlParser {
                     pattern,
                     escape_char: None,
                 }
-            } else if self.consume_keyword_since(AdqlVersion::V2_1, Keyword::ILIKE)? {
+            } else if self.consume_keyword_since(AdqlVersion::V2_1, keyword!(ILIKE))? {
                 let (expr, pattern) = self.parse_like_operands(left)?;
                 Expr::ILike {
                     negated,
@@ -376,8 +376,8 @@ impl AdqlParser {
     /// `<null_predicate>` after IS, only columns are allowed, unlike in SQL
     fn parse_is_null(&mut self, left: Expression) -> Result<Expr> {
         let column = Box::new(left.into_column("a column before IS")?);
-        let negated = self.tokens.consume_keyword(Keyword::NOT);
-        self.tokens.expect_keyword(Keyword::NULL)?;
+        let negated = self.tokens.consume_keyword(keyword!(NOT));
+        self.tokens.expect_keyword(keyword!(NULL))?;
         Ok(if negated {
             Expr::IsNotNull(column)
         } else {
@@ -389,7 +389,7 @@ impl AdqlParser {
     fn parse_between(&mut self, left: Expression, negated: bool) -> Result<Expr> {
         let expr = Box::new(left.into_value()?);
         let low = Box::new(self.parse_value_expression()?);
-        self.tokens.expect_keyword(Keyword::AND)?;
+        self.tokens.expect_keyword(keyword!(AND))?;
         let high = Box::new(self.parse_value_expression()?);
         Ok(Expr::Between {
             expr,
@@ -443,7 +443,7 @@ impl AdqlParser {
     /// `<value_expression>` or `<search_condition>` in parentheses
     pub(super) fn parse_operand(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
-        if self.tokens.consume_keyword(Keyword::NULL) {
+        if self.tokens.consume_keyword(keyword!(NULL)) {
             return Ok(Expression::new(
                 Expr::value(Value::Null),
                 ExpressionKind::Null,

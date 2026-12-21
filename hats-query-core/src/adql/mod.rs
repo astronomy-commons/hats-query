@@ -4,6 +4,7 @@ mod common;
 mod context;
 mod dialect;
 mod identifier;
+mod keywords;
 mod math;
 mod options;
 mod parser;

@@ -105,9 +105,20 @@ fn reserved_words() {
 #[test]
 fn reserved_words_of_versions() {
     for word in ["bigint", "cot", "ilike", "in_unit", "offset"] {
-        let query = format!("SELECT {word} FROM t AS {word}");
-        assert_eq!(reprint(&query, AdqlVersion::V2_0), Ok(query.clone()));
-        assert_invalid_in(AdqlVersion::V2_1, &[(&query, "reserved word of ADQL 2.1")]);
+        // Keywords are not matched in the version which doesn't reserve them
+        for (query, error) in [
+            (
+                format!("SELECT {word} FROM t AS {word}"),
+                "reserved word of ADQL 2.1",
+            ),
+            (
+                format!("SELECT a FROM t {word} WHERE {word} LIKE {word} ORDER BY {word}"),
+                "",
+            ),
+        ] {
+            assert_eq!(reprint(&query, AdqlVersion::V2_0), Ok(query.clone()));
+            assert_invalid_in(AdqlVersion::V2_1, &[(&query, error)]);
+        }
     }
 }
 

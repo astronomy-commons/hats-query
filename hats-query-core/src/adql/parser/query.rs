@@ -1,8 +1,9 @@
 //! Queries, set operations and clauses of SELECT.
 
-use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
+use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, unquoted_word};
 use super::expression::ExpressionKind;
 use super::table::table_alias;
+use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{
@@ -11,7 +12,6 @@ use datafusion::sql::sqlparser::ast::{
     SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, SetOperator, SetQuantifier,
     TableWithJoins, Value, WildcardAdditionalOptions, With,
 };
-use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::tokenizer::{Location, Token};
 
 /// `<query_set_expression>` or a part of it.
@@ -43,15 +43,17 @@ impl SetOperand {
 }
 
 /// Keywords which start a query, WITH is here to report that it is not allowed in subqueries.
-const SELECT_KEYWORDS: &[Keyword] = &[Keyword::SELECT, Keyword::WITH];
+const SELECT_KEYWORDS: &[ReservedKeyword] = &[keyword!(SELECT), keyword!(WITH)];
 
 impl AdqlParser {
     /// `<query_specification>`
     pub(super) fn parse_query_specification(&mut self) -> Result<Query> {
-        let with = if self.consume_keyword_since(AdqlVersion::V2_1, Keyword::WITH)? {
+        let with = if self.consume_keyword_since(AdqlVersion::V2_1, keyword!(WITH))? {
             // RECURSIVE is not reserved, so it may also be a name
-            if self.tokens.peek_keyword(Keyword::RECURSIVE)
-                && matches!(self.tokens.peek_nth(1), Token::Word(word) if word.keyword != Keyword::AS)
+            if unquoted_word(&self.tokens.peek().token)
+                .is_some_and(|word| word.eq_ignore_ascii_case("RECURSIVE"))
+                && matches!(self.tokens.peek_nth(1), Token::Word(_))
+                && !self.tokens.peek_nth_any_keyword(1, &[keyword!(AS)])
             {
                 return self.tokens.unexpected(
                     "a name of the common table expression, since ADQL has no recursive ones",
@@ -72,7 +74,7 @@ impl AdqlParser {
     /// `<with_query>`
     fn parse_with_query(&mut self) -> Result<Cte> {
         let name = self.parse_identifier("a name of the common table expression")?;
-        self.tokens.expect_keyword(Keyword::AS)?;
+        self.tokens.expect_keyword(keyword!(AS))?;
         Ok(Cte {
             alias: table_alias(false, name),
             query: self.parse_parenthesized_select()?,
@@ -130,9 +132,9 @@ impl AdqlParser {
         self.chain(
             first,
             |parser| {
-                let op = if parser.consume_set_operator(Keyword::UNION)? {
+                let op = if parser.consume_set_operator(keyword!(UNION))? {
                     SetOperator::Union
-                } else if parser.consume_set_operator(Keyword::EXCEPT)? {
+                } else if parser.consume_set_operator(keyword!(EXCEPT))? {
                     SetOperator::Except
                 } else {
                     return Ok(None);
@@ -157,7 +159,7 @@ impl AdqlParser {
             left,
             |parser| {
                 Ok(parser
-                    .consume_set_operator(Keyword::INTERSECT)?
+                    .consume_set_operator(keyword!(INTERSECT))?
                     .then(|| parser.parse_set_quantifier()))
             },
             Self::parse_query_set_primary,
@@ -173,13 +175,13 @@ impl AdqlParser {
     }
 
     /// Consumes the next token if it is the given set operator, returns whether it is.
-    fn consume_set_operator(&mut self, keyword: Keyword) -> Result<bool> {
+    fn consume_set_operator(&mut self, keyword: ReservedKeyword) -> Result<bool> {
         self.consume_keyword_since(AdqlVersion::V2_1, keyword)
     }
 
     /// `[ ALL ]` after a set operator
     fn parse_set_quantifier(&mut self) -> SetQuantifier {
-        if self.tokens.consume_keyword(Keyword::ALL) {
+        if self.tokens.consume_keyword(keyword!(ALL)) {
             SetQuantifier::All
         } else {
             SetQuantifier::None
@@ -195,7 +197,7 @@ impl AdqlParser {
                 location,
             ));
         }
-        if self.tokens.peek_keyword(Keyword::WITH) {
+        if self.tokens.peek_keyword(keyword!(WITH)) {
             return self
                 .tokens
                 .unexpected("SELECT, since WITH is allowed at the start of the query only");
@@ -205,34 +207,34 @@ impl AdqlParser {
 
     /// `<select_query>`
     fn parse_select_query(&mut self) -> Result<SetOperand> {
-        self.tokens.expect_keyword(Keyword::SELECT)?;
+        self.tokens.expect_keyword(keyword!(SELECT))?;
         // ALL is the default
-        let distinct = if self.tokens.consume_keyword(Keyword::DISTINCT) {
+        let distinct = if self.tokens.consume_keyword(keyword!(DISTINCT)) {
             Some(Distinct::Distinct)
         } else {
-            let _ = self.tokens.consume_keyword(Keyword::ALL);
+            let _ = self.tokens.consume_keyword(keyword!(ALL));
             None
         };
-        let top = if self.tokens.consume_keyword(Keyword::TOP) {
+        let top = if self.tokens.consume_keyword(keyword!(TOP)) {
             Some(self.parse_unsigned_decimal()?)
         } else {
             None
         };
         let projection = self.comma_separated(Self::parse_select_item)?;
-        self.tokens.expect_keyword(Keyword::FROM)?;
+        self.tokens.expect_keyword(keyword!(FROM))?;
         let from = self.parse_from()?;
-        let selection = if self.tokens.consume_keyword(Keyword::WHERE) {
+        let selection = if self.tokens.consume_keyword(keyword!(WHERE)) {
             Some(self.parse_search_condition()?)
         } else {
             None
         };
-        let group_by = if self.tokens.consume_keyword(Keyword::GROUP) {
-            self.tokens.expect_keyword(Keyword::BY)?;
+        let group_by = if self.tokens.consume_keyword(keyword!(GROUP)) {
+            self.tokens.expect_keyword(keyword!(BY))?;
             self.comma_separated(Self::parse_group_by_term)?
         } else {
             vec![]
         };
-        let having = if self.tokens.consume_keyword(Keyword::HAVING) {
+        let having = if self.tokens.consume_keyword(keyword!(HAVING)) {
             Some(self.parse_search_condition()?)
         } else {
             None
@@ -311,10 +313,10 @@ impl AdqlParser {
 
     /// `[ <order_by_clause> ]`
     fn parse_optional_order_by(&mut self) -> Result<Option<OrderBy>> {
-        if !self.tokens.consume_keyword(Keyword::ORDER) {
+        if !self.tokens.consume_keyword(keyword!(ORDER)) {
             return Ok(None);
         }
-        self.tokens.expect_keyword(Keyword::BY)?;
+        self.tokens.expect_keyword(keyword!(BY))?;
         let terms = self.comma_separated(Self::parse_order_by_term)?;
         Ok(Some(OrderBy {
             kind: OrderByKind::Expressions(terms),
@@ -337,9 +339,9 @@ impl AdqlParser {
         } else {
             value.into_value()?
         };
-        let sort = if self.tokens.consume_keyword(Keyword::ASC) {
+        let sort = if self.tokens.consume_keyword(keyword!(ASC)) {
             Some(OrderBySort::Asc)
-        } else if self.tokens.consume_keyword(Keyword::DESC) {
+        } else if self.tokens.consume_keyword(keyword!(DESC)) {
             Some(OrderBySort::Desc)
         } else {
             None
@@ -356,7 +358,7 @@ impl AdqlParser {
 
     /// `[ <offset_clause> ]`
     fn parse_optional_offset(&mut self) -> Result<Option<Offset>> {
-        if !self.consume_keyword_since(AdqlVersion::V2_1, Keyword::OFFSET)? {
+        if !self.consume_keyword_since(AdqlVersion::V2_1, keyword!(OFFSET))? {
             return Ok(None);
         }
         Ok(Some(Offset {

@@ -73,18 +73,3 @@ fn regular_identifiers() {
         assert!(!is_regular_identifier(name), "{name}");
     }
 }
-
-#[test]
-fn not_reserved() {
-    for name in ["coord", "intersects12", "value_", "sizes"] {
-        assert!(!is_reserved_keyword(name, AdqlVersion::V2_1), "{name}");
-    }
-}
-
-#[test]
-fn reserved_since_adql21() {
-    for name in ["BIGINT", "cot", "Ilike", "IN_UNIT", "offset"] {
-        assert!(!is_reserved_keyword(name, AdqlVersion::V2_0), "{name}");
-        assert!(is_reserved_keyword(name, AdqlVersion::V2_1), "{name}");
-    }
-}

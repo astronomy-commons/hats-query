@@ -2,7 +2,8 @@
 
 use super::adql_parser::{Result, error_at};
 use crate::adql::dialect::AdqlDialect;
-use datafusion::sql::sqlparser::keywords::Keyword;
+use crate::adql::keywords::ReservedKeyword;
+use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::parser::Parser;
 use datafusion::sql::sqlparser::tokenizer::{
     Location, Token, TokenWithSpan, Tokenizer, Whitespace, Word,
@@ -11,12 +12,16 @@ use datafusion::sql::sqlparser::tokenizer::{
 /// Cursor over the tokens of a query, they follow the lexical rules of ADQL.
 ///
 /// It hides the sqlparser parser, so its SQL grammar can't be used by mistake. Keywords are matched
-/// in any letter case, but never with delimited identifiers.
-pub(super) struct Tokens(Parser<'static>);
+/// in any letter case, but never with delimited identifiers, and only in the versions of ADQL which
+/// reserve them.
+pub(super) struct Tokens {
+    parser: Parser<'static>,
+    version: AdqlVersion,
+}
 
 impl Tokens {
     /// Splits the query to tokens, checks the lexical rules which sqlparser doesn't follow.
-    pub(super) fn new(query: &str) -> Result<Self> {
+    pub(super) fn new(query: &str, version: AdqlVersion) -> Result<Self> {
         let mut tokens = Tokenizer::new(&AdqlDialect, query).tokenize_with_location()?;
         for token in &tokens {
             check_token(token)?;
@@ -26,24 +31,25 @@ impl Tokens {
         }
         // Looking ahead goes through whitespaces again and again, which is slow if there are many
         tokens.retain(|token| !matches!(token.token, Token::Whitespace(_)));
-        Ok(Self(
-            Parser::new(&AdqlDialect).with_tokens_with_locations(tokens),
-        ))
+        Ok(Self {
+            parser: Parser::new(&AdqlDialect).with_tokens_with_locations(tokens),
+            version,
+        })
     }
 
     /// The next token.
     pub(super) fn peek(&self) -> &TokenWithSpan {
-        self.0.peek_token_ref()
+        self.parser.peek_token_ref()
     }
 
     /// The token after `n` next ones.
     pub(super) fn peek_nth(&self, n: usize) -> &Token {
-        &self.0.peek_nth_token_ref(n).token
+        &self.parser.peek_nth_token_ref(n).token
     }
 
     /// The last consumed token.
     pub(super) fn previous(&self) -> &TokenWithSpan {
-        self.0.get_current_token()
+        self.parser.get_current_token()
     }
 
     /// Place of the next token.
@@ -53,41 +59,74 @@ impl Tokens {
 
     /// Consumes the next token, whatever it is.
     pub(super) fn advance(&mut self) {
-        self.0.advance_token();
+        self.parser.advance_token();
     }
 
     /// Consumes the next token if it is the given one, returns whether it is.
     pub(super) fn consume(&mut self, token: &Token) -> bool {
-        self.0.consume_token(token)
+        self.parser.consume_token(token)
     }
 
     /// Consumes the given token, returns an error if it is not the next one.
     pub(super) fn expect(&mut self, token: &Token) -> Result<()> {
-        self.0.expect_token(token).map(|_| ())
+        self.parser.expect_token(token).map(|_| ())
     }
 
-    pub(super) fn peek_keyword(&self, keyword: Keyword) -> bool {
-        self.0.peek_keyword(keyword)
+    /// Whether the token is the keyword, which is reserved in the version of the query.
+    fn is_keyword(&self, token: &Token, keyword: ReservedKeyword) -> bool {
+        keyword.since <= self.version && Self::is_word_of(token, keyword)
+    }
+
+    /// Whether the token is the word of the keyword, whether it is reserved or not.
+    fn is_word_of(token: &Token, keyword: ReservedKeyword) -> bool {
+        matches!(token, Token::Word(word) if word.keyword == keyword.keyword)
+    }
+
+    pub(super) fn peek_keyword(&self, keyword: ReservedKeyword) -> bool {
+        self.is_keyword(&self.peek().token, keyword)
     }
 
     /// Whether the token after `n` next ones is one of the given keywords.
-    pub(super) fn peek_nth_any_keyword(&self, n: usize, keywords: &[Keyword]) -> bool {
-        matches!(self.peek_nth(n), Token::Word(word) if keywords.contains(&word.keyword))
+    pub(super) fn peek_nth_any_keyword(&self, n: usize, keywords: &[ReservedKeyword]) -> bool {
+        let token = self.peek_nth(n);
+        keywords
+            .iter()
+            .any(|&keyword| self.is_keyword(token, keyword))
     }
 
     /// Consumes the next token if it is the given keyword, returns whether it is.
-    pub(super) fn consume_keyword(&mut self, keyword: Keyword) -> bool {
-        self.0.parse_keyword(keyword)
+    pub(super) fn consume_keyword(&mut self, keyword: ReservedKeyword) -> bool {
+        let consumed = self.peek_keyword(keyword);
+        if consumed {
+            self.advance();
+        }
+        consumed
+    }
+
+    /// Consumes the next token if it is the word of the keyword, even in versions of ADQL which
+    /// don't reserve it, returns whether it is.
+    ///
+    /// It is for errors about keywords of later versions, which may be names in the query.
+    pub(super) fn consume_word_of(&mut self, keyword: ReservedKeyword) -> bool {
+        let consumed = Self::is_word_of(&self.peek().token, keyword);
+        if consumed {
+            self.advance();
+        }
+        consumed
     }
 
     /// Consumes the given keyword, returns an error if it is not the next token.
-    pub(super) fn expect_keyword(&mut self, keyword: Keyword) -> Result<()> {
-        self.0.expect_keyword_is(keyword)
+    pub(super) fn expect_keyword(&mut self, keyword: ReservedKeyword) -> Result<()> {
+        if self.consume_keyword(keyword) {
+            Ok(())
+        } else {
+            self.unexpected(&format!("{:?}", keyword.keyword))
+        }
     }
 
     /// An error for the next token not being the `expected` one.
     pub(super) fn unexpected<T>(&self, expected: &str) -> Result<T> {
-        self.0.expected_ref(expected, self.peek())
+        self.parser.expected_ref(expected, self.peek())
     }
 }
 

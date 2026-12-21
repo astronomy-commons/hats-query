@@ -1,6 +1,6 @@
+use crate::CoreErrorKind;
 use crate::store::StorePath;
 use datafusion::common::{DataFusionError, Result as DFResult};
-use datafusion::object_store;
 use itertools::Itertools;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -22,20 +22,16 @@ pub(super) trait Properties: Sized {
         Self::from_map(map)
     }
 
-    /// Loads the first existing candidate file, if none exists the root error is object store's
-    /// NotFound, so callers can tell it apart from read and parse errors.
+    /// Loads the first existing candidate file, if none exists the error is of the
+    /// [CoreErrorKind::NotFound] kind, so callers can tell it apart from read and parse errors.
     async fn from_dir(dir: &StorePath) -> DFResult<Self> {
         let mut not_found = None;
         for file_name in Self::FILE_NAMES {
             let file = dir.join(*file_name);
             match file.read_bytes().await {
                 Ok(bytes) => return Self::from_reader(bytes.as_ref()),
-                Err(DataFusionError::ObjectStore(err))
-                    if matches!(*err, object_store::Error::NotFound { .. }) =>
-                {
-                    not_found = Some(err)
-                }
-                Err(err) => return Err(err.context(format!("Cannot read '{}'", file.url()))),
+                Err(err) if err.kind() == CoreErrorKind::NotFound => not_found = Some(err),
+                Err(err) => return Err(err.into()),
             }
         }
         let message = format!(
@@ -47,7 +43,7 @@ pub(super) trait Properties: Sized {
             dir.url()
         );
         Err(match not_found {
-            Some(err) => DataFusionError::ObjectStore(err).context(message),
+            Some(err) => DataFusionError::from(err).context(message),
             None => DataFusionError::Configuration(message),
         })
     }

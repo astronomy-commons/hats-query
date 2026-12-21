@@ -1,11 +1,12 @@
+use crate::CoreErrorKind;
 use crate::common::{SingleCache, parquet_schema_from_bytes};
+use crate::error::datafusion_kind;
 use crate::hats::properties::{CollectionProperties, HatsProperties, IndexProperties, Properties};
 use crate::store::StorePath;
 use crate::tables::{ColumnMetadata, TableMetadata};
 use datafusion::arrow::datatypes::{Schema, SchemaRef};
 use datafusion::common::Result as DFResult;
 use datafusion::error::DataFusionError;
-use datafusion::object_store;
 use itertools::Itertools;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -100,10 +101,8 @@ impl HatsInner {
 
         // Check if the error is due to the collection.properties file not being found,
         // in which case we try to load it as a catalog instead.
-        let collection_properties_not_found = matches!(
-            collection_err.find_root(),
-            DataFusionError::ObjectStore(e) if matches!(**e, object_store::Error::NotFound { .. })
-        );
+        let collection_properties_not_found =
+            datafusion_kind(&collection_err) == CoreErrorKind::NotFound;
         // Return the underlying error if not a "not found" error
         if !collection_properties_not_found {
             return Err(collection_err);
@@ -400,7 +399,7 @@ trait CatalogDir: Sized {
                 let schema_location = self.location().join(DATASET_DIR).join(SCHEMA_FILE);
                 let schema_url = schema_location.url();
                 let bytes = schema_location.read_bytes().await.map_err(|e| {
-                    e.context(format!(
+                    DataFusionError::from(e).context(format!(
                         "Cannot read HATS catalog schema file '{schema_url}'"
                     ))
                 })?;

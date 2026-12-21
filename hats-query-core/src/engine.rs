@@ -62,10 +62,11 @@ impl Engine {
 
     /// Reads the whole object at `path`, a server path inside the mounts.
     pub async fn read_bytes(&self, path: &Path) -> DFResult<Bytes> {
-        self.storage
+        Ok(self
+            .storage
             .resolve(&Location::Mounted(path.clone()))?
             .read_bytes()
-            .await
+            .await?)
     }
 }
 

@@ -1,6 +1,7 @@
 //! Errors of the crate: [CoreError], what its public API returns, and [CoreErrorKind], their
 //! category.
 
+use crate::store::StoreError;
 use datafusion::arrow::error::ArrowError;
 use datafusion::error::DataFusionError;
 use datafusion::object_store;
@@ -40,6 +41,11 @@ pub enum CoreError {
         /// Where it became a [CoreError].
         location: Location,
     },
+    /// Error of the storage system, transparent.
+    Store {
+        /// The error itself.
+        source: StoreError,
+    },
 }
 
 impl CoreError {
@@ -48,6 +54,7 @@ impl CoreError {
         match self {
             Self::Context { source, .. } => source.kind(),
             Self::DataFusion { source, .. } => datafusion_kind(source),
+            Self::Store { source } => source.kind(),
         }
     }
 
@@ -139,7 +146,7 @@ pub enum CoreErrorKind {
 }
 
 /// Category of a DataFusion error, looking through its wrappers.
-fn datafusion_kind(error: &DataFusionError) -> CoreErrorKind {
+pub(crate) fn datafusion_kind(error: &DataFusionError) -> CoreErrorKind {
     match error {
         DataFusionError::Context(_, inner) | DataFusionError::Diagnostic(_, inner) => {
             datafusion_kind(inner)
@@ -216,6 +223,7 @@ impl fmt::Display for CoreError {
         match self {
             Self::Context { message, .. } => f.write_str(message),
             Self::DataFusion { source, .. } => source.fmt(f),
+            Self::Store { source } => source.fmt(f),
         }
     }
 }
@@ -225,7 +233,14 @@ impl std::error::Error for CoreError {
         match self {
             Self::Context { source, .. } => Some(source.as_ref()),
             Self::DataFusion { .. } => None,
+            Self::Store { source } => source.source(),
         }
+    }
+}
+
+impl From<StoreError> for CoreError {
+    fn from(source: StoreError) -> Self {
+        Self::Store { source }
     }
 }
 
@@ -239,13 +254,15 @@ impl From<DataFusionError> for CoreError {
 }
 
 impl From<CoreError> for DataFusionError {
-    /// Turns contexts to [DataFusionError::Context], unwraps DataFusion errors.
+    /// Turns contexts to [DataFusionError::Context], unwraps DataFusion errors, wraps others as
+    /// [DataFusionError::External].
     fn from(error: CoreError) -> Self {
         match error {
             CoreError::Context {
                 message, source, ..
             } => DataFusionError::Context(message, Box::new((*source).into())),
             CoreError::DataFusion { source, .. } => source,
+            error => DataFusionError::External(Box::new(error)),
         }
     }
 }

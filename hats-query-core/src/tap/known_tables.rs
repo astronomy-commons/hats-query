@@ -22,7 +22,10 @@ impl KnownTables {
             .map(|config| {
                 let location = storage
                     .resolve(&Location::Mounted(config.path))
-                    .map_err(|e| e.context(format!("Cannot resolve table '{}'", config.name)))?;
+                    .map_err(|e| {
+                        DataFusionError::from(e)
+                            .context(format!("Cannot resolve table '{}'", config.name))
+                    })?;
                 Ok((config.name, Hats::new(location)))
             })
             .collect::<DFResult<_>>()?;

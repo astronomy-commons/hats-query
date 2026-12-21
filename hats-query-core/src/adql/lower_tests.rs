@@ -82,3 +82,49 @@ fn row_counts() {
         assert!(err.contains(&format!("Column: {column}")), "{query}: {err}");
     }
 }
+
+/// Queries which DataFusion doesn't plan as ADQL means them.
+#[test]
+fn not_supported() {
+    for (query, message) in [
+        (
+            "SELECT a FROM t INTERSECT ALL SELECT a FROM u",
+            "INTERSECT ALL is not supported yet at Line: 1, Column: 38",
+        ),
+        (
+            "SELECT a FROM t UNION (SELECT a FROM u EXCEPT ALL SELECT a FROM v)",
+            "EXCEPT ALL is not supported yet at Line: 1, Column: 58",
+        ),
+        (
+            "SELECT a FROM t WHERE a IN (SELECT a FROM u INTERSECT ALL SELECT a FROM v)",
+            "INTERSECT ALL is not supported yet",
+        ),
+        (
+            "SELECT a FROM t LEFT JOIN u USING (a)",
+            "LEFT OUTER JOIN with USING is not supported yet, use ON instead at Line: 1, Column: 27",
+        ),
+        (
+            "SELECT a FROM t NATURAL RIGHT OUTER JOIN u",
+            "RIGHT OUTER JOIN with NATURAL is not supported yet",
+        ),
+        (
+            "SELECT a FROM (t NATURAL FULL JOIN u) JOIN v ON t.a = v.a",
+            "FULL OUTER JOIN with NATURAL is not supported yet",
+        ),
+        (
+            "SELECT a FROM (SELECT a FROM t FULL JOIN u USING (a)) AS q",
+            "FULL OUTER JOIN with USING is not supported yet",
+        ),
+    ] {
+        let err = lowered(query).unwrap_err().to_string();
+        assert!(err.contains(message), "{query}: {err}");
+    }
+    for query in [
+        "SELECT a FROM t UNION ALL SELECT a FROM u",
+        "SELECT a FROM t INTERSECT SELECT a FROM u EXCEPT SELECT a FROM v",
+        "SELECT a FROM t JOIN u USING (a) NATURAL JOIN v",
+        "SELECT a FROM t LEFT JOIN u ON t.a = u.a",
+    ] {
+        assert!(lowered(query).is_ok(), "{query}");
+    }
+}

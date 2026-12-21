@@ -327,7 +327,7 @@ async fn deep_nesting() {
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("RecursionLimitExceeded"),
+            err.contains("The query is nested too deep"),
             "{}...: {err}",
             &query[..30]
         );

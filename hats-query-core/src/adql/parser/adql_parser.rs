@@ -3,7 +3,7 @@
 use crate::adql::features::{AdqlFeature, AdqlFeatures};
 use crate::adql::keywords::is_reserved_keyword;
 use crate::adql::keywords::{ReservedKeyword, keyword};
-use crate::adql::options::{AdqlOptions, FunctionPrefix};
+use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
 use crate::adql::parser::tokens::Tokens;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{Expr, Ident, Query, Value};
@@ -31,7 +31,7 @@ pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Q
         version: options.version,
         features: options.features,
         function_prefixes: options.function_prefixes,
-        max_operations: options.limits.max_operations,
+        limits: options.limits,
         remaining_depth: options.limits.max_nesting,
         remaining_operations: options.limits.max_operations,
     };
@@ -80,10 +80,9 @@ pub(super) struct AdqlParser {
     features: AdqlFeatures,
     /// Prefixes of user defined functions
     pub(super) function_prefixes: &'static [FunctionPrefix],
-    /// See [`AdqlLimits::max_operations`](crate::adql::AdqlLimits::max_operations)
-    max_operations: usize,
+    limits: AdqlLimits,
     /// How many more levels of nesting are allowed
-    pub(super) remaining_depth: usize,
+    remaining_depth: usize,
     /// How many more tables and operators are allowed
     remaining_operations: usize,
 }
@@ -152,13 +151,23 @@ impl AdqlParser {
     /// debug builds.
     #[recursive]
     pub(super) fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.remaining_depth = self
-            .remaining_depth
-            .checked_sub(1)
-            .ok_or(ParserError::RecursionLimitExceeded)?;
+        self.remaining_depth = self.remaining_depth.checked_sub(1).ok_or_else(|| {
+            error_at(
+                format!(
+                    "The query is nested too deep, the limit is {}",
+                    self.limits.max_nesting
+                ),
+                self.tokens.location(),
+            )
+        })?;
         let result = parse(self);
         self.remaining_depth += 1;
         result
+    }
+
+    /// How many more levels of nesting are allowed.
+    pub(super) fn remaining_depth(&self) -> usize {
+        self.remaining_depth
     }
 
     /// `( ... )`
@@ -213,7 +222,7 @@ impl AdqlParser {
             error_at(
                 format!(
                     "The query has more than {} operators and tables",
-                    self.max_operations
+                    self.limits.max_operations
                 ),
                 self.tokens.location(),
             )

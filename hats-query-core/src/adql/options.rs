@@ -29,7 +29,8 @@ pub struct AdqlLimits {
     /// Time and memory of parsing and planning grow with the length, which the other limits don't
     /// bound, for example in a long list of `IN`. It is checked before anything else.
     pub max_length: usize,
-    /// The maximum nesting of parentheses, including ones of subqueries and functions.
+    /// The maximum nesting of parentheses, including ones of subqueries and functions, and of
+    /// joins with their conditions after later joins, like `a JOIN b JOIN c ON ... ON ...`.
     pub max_nesting: usize,
     /// The maximum total number of tables and operators joining expressions or queries in chains.
     ///

@@ -96,7 +96,7 @@ impl AdqlParser {
     /// The number of the next left parentheses.
     pub(super) fn count_parentheses(&self) -> usize {
         // Deeper expressions are rejected anyway, and looking too far ahead is slow
-        (0..=self.remaining_depth)
+        (0..=self.remaining_depth())
             .take_while(|&n| *self.tokens.peek_nth(n) == Token::LParen)
             .count()
     }

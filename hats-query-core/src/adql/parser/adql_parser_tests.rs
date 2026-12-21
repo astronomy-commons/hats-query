@@ -1,7 +1,6 @@
 //! Unit tests of [`crate::adql::parser::adql_parser`].
 
 use super::*;
-use crate::adql::options::AdqlLimits;
 use crate::adql::test_utils::{
     LIMITS, any_length, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
 };
@@ -270,7 +269,9 @@ fn recursion_limit() {
     assert!(parse_adql(query, nesting(2)).is_ok());
     assert_eq!(
         parse_adql(query, nesting(1)),
-        Err(ParserError::RecursionLimitExceeded)
+        Err(ParserError::ParserError(
+            "The query is nested too deep, the limit is 1 at Line: 1, Column: 10".to_owned()
+        ))
     );
 }
 

@@ -4,6 +4,7 @@ use super::lower::lower;
 use super::options::AdqlOptions;
 use super::parser::parse_adql;
 use datafusion::common::Result as DFResult;
+use datafusion::execution::SessionState;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::*;
 use datafusion::sql::parser::Statement;
@@ -14,7 +15,7 @@ async fn adql_query_to_plan(
     query: &str,
     options: AdqlOptions,
 ) -> DFResult<LogicalPlan> {
-    let state = session_context.state();
+    let state = adql_state(session_context);
     let mut query = parse_adql(query, options)?;
     lower(&mut query)?;
     let statement = Statement::Statement(Box::new(SqlStatement::Query(Box::new(query))));
@@ -26,6 +27,23 @@ async fn adql_query_to_plan(
         .with_allow_statements(false)
         .verify_plan(&plan)?;
     Ok(plan)
+}
+
+/// The state of the session, with the options of DataFusion's SQL planner which ADQL requires.
+///
+/// The other options don't change what a query means: the order of nulls is not defined by ADQL,
+/// and string types change only how strings are stored.
+fn adql_state(session_context: &SessionContext) -> SessionState {
+    let mut state = session_context.state();
+    let options = &mut state.config_mut().options_mut().sql_parser;
+    // ADQL 2.1 Section 2.1.5: regular identifiers are case-insensitive, DataFusion folds them to
+    // lower case, see `fold_regular_identifier`
+    options.enable_ident_normalization = true;
+    // ADQL 2.1 Section 4.7: the length of CHAR and VARCHAR may be given in CAST
+    options.support_varchar_with_length = true;
+    // Numbers with a fraction are DOUBLE PRECISION, not decimals, which compute differently
+    options.parse_float_as_decimal = false;
+    state
 }
 
 /// ADQL counterpart of [`SessionContext::sql`]

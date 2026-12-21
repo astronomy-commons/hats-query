@@ -1,6 +1,7 @@
 //! Implementations of ADQL functions in DataFusion.
 
 use super::functions::StandardFunction;
+use super::identifier::fold_regular_identifier;
 use super::math;
 use super::renamed::Renamed;
 use datafusion::functions::math as datafusion_math;
@@ -70,9 +71,9 @@ impl Implementation {
 
 /// Registers the implementations of ADQL functions in the session context.
 ///
-/// DataFusion lowers names of functions which are not delimited, so they are registered in lower
-/// case. A function which is not implemented is deregistered, so a DataFusion's function of the
-/// same name, like CONTAINS for strings, can't be called instead.
+/// Names of functions are regular identifiers, so they are registered in lower case, as DataFusion
+/// looks for them. A function which is not implemented is deregistered, so a DataFusion's function
+/// of the same name, like CONTAINS for strings, can't be called instead.
 pub fn register_adql(ctx: &SessionContext) {
     // ADQL has none of them, they have the prefix of user defined functions instead
     for udf in datafusion_math::functions() {
@@ -81,7 +82,7 @@ pub fn register_adql(ctx: &SessionContext) {
         }
     }
     for &function in StandardFunction::ALL {
-        let name = function.name().to_ascii_lowercase();
+        let name = fold_regular_identifier(function.name());
         match Implementation::of(function) {
             Implementation::BuiltIn => {}
             Implementation::Udf(udf) => {

@@ -38,7 +38,11 @@ fn is_unknown_name_error(err: &DataFusionError) -> bool {
 /// | 4  | 3.5 | b    | 40  |
 /// | 5  | 4.5 | a    | 50  |
 fn context() -> SessionContext {
-    let ctx = SessionContext::new();
+    context_with_config(SessionConfig::new())
+}
+
+fn context_with_config(config: SessionConfig) -> SessionContext {
+    let ctx = SessionContext::new_with_config(config);
     register_adql(&ctx);
     let batch = RecordBatch::try_from_iter([
         ("id", Arc::new(Int64Array::from(vec![1, 2, 3, 4, 5])) as _),
@@ -330,4 +334,30 @@ async fn deep_nesting() {
             &query[..30]
         );
     }
+}
+
+/// Options of DataFusion's SQL planner don't change what an ADQL query means.
+#[tokio::test]
+async fn sql_planner_options() {
+    let mut config = SessionConfig::new();
+    let options = &mut config.options_mut().sql_parser;
+    options.enable_ident_normalization = false;
+    options.support_varchar_with_length = false;
+    options.parse_float_as_decimal = true;
+    let ctx = context_with_config(config);
+    let query = "SELECT ID FROM T WHERE X = 1.5 AND CAST(Name AS VARCHAR(5)) = 'B'";
+    let batches = ctx
+        .adql(query, OPTIONS)
+        .await
+        .unwrap()
+        .collect()
+        .await
+        .unwrap();
+    let ids = batches[0].column(0).as_primitive::<Int64Type>().values();
+    assert_eq!(ids.to_vec(), [2]);
+    let types = ctx.adql("SELECT 1.5 FROM t", OPTIONS).await.unwrap();
+    assert_eq!(
+        types.schema().field(0).data_type(),
+        &datafusion::arrow::datatypes::DataType::Float64
+    );
 }

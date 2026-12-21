@@ -9,14 +9,22 @@ use std::borrow::Cow;
 /// Returns the name as it must be written in ADQL queries.
 ///
 /// Names which are not regular identifiers or are reserved keywords are delimited with double
-/// quotes, see ADQL 2.1 Sections 2.1.5 and 2.1.6. Regular identifiers are case-insensitive,
-/// and DataFusion folds them to lower case, so names with upper case letters are delimited too.
+/// quotes, see ADQL 2.1 Sections 2.1.5 and 2.1.6. Regular identifiers are case-insensitive, so
+/// names which are not the same after [`fold_regular_identifier`] are delimited too.
 pub(crate) fn delimit_if_needed(name: &str) -> Cow<'_, str> {
-    if is_regular_identifier(name) && !name.chars().any(|ch| ch.is_ascii_uppercase()) {
+    if is_regular_identifier(name) && fold_regular_identifier(name) == name {
         Cow::Borrowed(name)
     } else {
         Cow::Owned(format!("\"{}\"", name.replace('"', "\"\"")))
     }
+}
+
+/// The name DataFusion looks for when a regular identifier is in a query.
+///
+/// Regular identifiers are case-insensitive, DataFusion folds them to lower case when ADQL queries
+/// are planned, see [`AdqlContext`](super::AdqlContext).
+pub(crate) fn fold_regular_identifier(name: &str) -> String {
+    name.to_ascii_lowercase()
 }
 
 /// Returns the schema part of a "schema.table" name, keeping its case and unquoting it.

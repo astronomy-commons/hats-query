@@ -2001,6 +2001,7 @@ dependencies = [
  "hats-query-core",
  "pyo3",
  "pyo3-async-runtimes",
+ "snafu",
  "tokio",
 ]
 

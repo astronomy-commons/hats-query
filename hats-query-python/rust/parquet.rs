@@ -1,4 +1,4 @@
-use crate::exceptions::datafusion_error_to_py_exception;
+use crate::error::{PythonError, PythonResult};
 use crate::output::{PyAsyncRecordBatchIterator, RecordBatchIterator, SyncableRecordBatchStream};
 use arrow_pyarrow::PyArrowType;
 use async_trait::async_trait;
@@ -29,13 +29,10 @@ pub(crate) fn read_parquet(py: Python, path_in: String) -> PyResult<Bound<PyAny>
         let df = ctx
             .read_parquet(path_in, ParquetReadOptions::new())
             .await
-            .map_err(datafusion_error_to_py_exception)?;
+            .map_err(PythonError::from)?;
 
         // execute the plan
-        let results: Vec<RecordBatch> = df
-            .collect()
-            .await
-            .map_err(datafusion_error_to_py_exception)?;
+        let results: Vec<RecordBatch> = df.collect().await.map_err(PythonError::from)?;
 
         Ok(PyArrowType(results))
     })
@@ -78,7 +75,7 @@ struct ParquetRecordBatchIterator {
 
 #[async_trait]
 impl RecordBatchIterator for ParquetRecordBatchIterator {
-    async fn get_stream(&self) -> DFResult<&SyncableRecordBatchStream> {
+    async fn get_stream(&self) -> PythonResult<&SyncableRecordBatchStream> {
         self.stream
             .get_or_try_init(|| async {
                 let stream = Self::initialize_stream(&self.args).await?;

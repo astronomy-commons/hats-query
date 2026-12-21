@@ -1,7 +1,7 @@
 //! The query engine over the mounted HATS catalogs.
 
 use crate::adql::{
-    AdqlContext as _, AdqlFeatures, AdqlLimits, AdqlOptions, AdqlVersion, register_adql,
+    AdqlContext as _, AdqlLimits, AdqlOptions, AdqlVersion, IMPLEMENTED_FEATURES, register_adql,
 };
 use crate::configuration::{MountConfig, TapTableConfig};
 use crate::hats::HatsTableProvider;
@@ -34,7 +34,7 @@ impl Engine {
     /// the 2 MiB stack of a Tokio worker, unit tests of ADQL check them.
     pub const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
         version: AdqlVersion::V2_1,
-        features: AdqlFeatures::ALL,
+        features: IMPLEMENTED_FEATURES,
         function_prefixes: &[],
         limits: AdqlLimits {
             max_length: 64 * 1024,

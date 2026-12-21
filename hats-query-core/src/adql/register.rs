@@ -1,5 +1,6 @@
 //! Implementations of ADQL functions in DataFusion.
 
+use crate::adql::features::AdqlFeatures;
 use crate::adql::functions::StandardFunction;
 use crate::adql::identifier::fold_regular_identifier;
 use crate::adql::math;
@@ -14,13 +15,13 @@ enum Implementation {
     /// DataFusion's function of the same name, which does what the standard says
     BuiltIn,
     /// A function registered under the name of the standard one
-    Udf(Arc<ScalarUDF>),
+    Udf(fn() -> Arc<ScalarUDF>),
     /// Not implemented, so a query with it can't be planned
     Missing,
 }
 
 impl Implementation {
-    fn of(function: StandardFunction) -> Self {
+    const fn of(function: StandardFunction) -> Self {
         use Implementation::{BuiltIn, Missing, Udf};
         use StandardFunction as F;
 
@@ -46,11 +47,11 @@ impl Implementation {
             | F::Coalesce
             | F::Lower
             | F::Upper => BuiltIn,
-            F::Ceiling => Udf(datafusion_math::ceil()),
-            F::Log => Udf(datafusion_math::ln()),
-            F::Mod => Udf(Arc::new(math::modulo())),
-            F::Rand => Udf(Arc::new(math::rand())),
-            F::Truncate => Udf(datafusion_math::round()),
+            F::Ceiling => Udf(datafusion_math::ceil),
+            F::Log => Udf(datafusion_math::ln),
+            F::Mod => Udf(math::modulo),
+            F::Rand => Udf(math::rand),
+            F::Truncate => Udf(datafusion_math::round),
             F::Area
             | F::Box
             | F::Centroid
@@ -69,13 +70,30 @@ impl Implementation {
     }
 }
 
+/// Optional features of ADQL which [`register_adql`] implements, all but functions which are
+/// missing. DataFusion implements the syntax of the other features.
+pub const IMPLEMENTED_FEATURES: AdqlFeatures = {
+    let mut features = AdqlFeatures::ALL;
+    let mut i = 0;
+    while i < StandardFunction::ALL.len() {
+        let function = StandardFunction::ALL[i];
+        if let (Some(feature), Implementation::Missing) =
+            (function.feature(), Implementation::of(function))
+        {
+            features = features.without(feature);
+        }
+        i += 1;
+    }
+    features
+};
+
 /// Registers the implementations of ADQL functions in the session context.
 ///
 /// Names of functions are regular identifiers, so they are registered in lower case, as DataFusion
 /// looks for them. A function which is not implemented is deregistered, so a DataFusion's function
 /// of the same name, like CONTAINS for strings, can't be called instead.
 pub fn register_adql(ctx: &SessionContext) {
-    // ADQL has none of them, they have the prefix of user defined functions instead
+    // ADQL has none of them, the parser rejects them anyway
     for udf in datafusion_math::functions() {
         if StandardFunction::find(&udf.name().to_ascii_uppercase()).is_none() {
             ctx.deregister_udf(udf.name());
@@ -86,7 +104,7 @@ pub fn register_adql(ctx: &SessionContext) {
         match Implementation::of(function) {
             Implementation::BuiltIn => {}
             Implementation::Udf(udf) => {
-                ctx.register_udf(Renamed::new(name, udf).into());
+                ctx.register_udf(Renamed::new(name, udf()).into());
             }
             Implementation::Missing => {
                 ctx.deregister_udf(&name);

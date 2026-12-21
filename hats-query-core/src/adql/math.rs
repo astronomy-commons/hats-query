@@ -12,8 +12,8 @@ use datafusion::prelude::*;
 use std::sync::Arc;
 
 /// ADQL MOD(x, y): remainder of x / y, defined for doubles only
-pub(super) fn modulo() -> ScalarUDF {
-    create_udf(
+pub(super) fn modulo() -> Arc<ScalarUDF> {
+    Arc::new(create_udf(
         "mod",
         vec![DataType::Float64, DataType::Float64],
         DataType::Float64,
@@ -22,12 +22,12 @@ pub(super) fn modulo() -> ScalarUDF {
             let arrays = ColumnarValue::values_to_arrays(args)?;
             Ok(ColumnarValue::Array(rem(&arrays[0], &arrays[1])?))
         }),
-    )
+    ))
 }
 
 /// ADQL RAND(seed), the seed is ignored
-pub(super) fn rand() -> ScalarUDF {
-    ScalarUDF::from(Rand::new())
+pub(super) fn rand() -> Arc<ScalarUDF> {
+    Arc::new(ScalarUDF::from(Rand::new()))
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]

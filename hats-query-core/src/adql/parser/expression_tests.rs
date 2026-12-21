@@ -33,6 +33,11 @@ fn value_expressions() {
         ("SELECT a::real FROM t", ""),
         ("SELECT a[1] FROM t", ""),
         ("SELECT CASE WHEN a = 1 THEN 2 END FROM t", "CASE"),
+        ("SELECT (SELECT a FROM t) FROM t", "scalar subqueries"),
+        (
+            "SELECT a FROM t WHERE a = (SELECT MAX(a) FROM t)",
+            "scalar subqueries",
+        ),
     ]);
 }
 
@@ -53,6 +58,8 @@ fn predicates() {
         "SELECT a FROM t WHERE a BETWEEN -1 AND b + 1 AND c NOT BETWEEN 1 AND 2",
         "SELECT a FROM t WHERE a IN (1, b + 1, 'c') AND a NOT IN ((1), 2)",
         "SELECT a FROM t WHERE a IN (1)",
+        "SELECT a FROM t WHERE a IN (SELECT b FROM u) AND a NOT IN (SELECT b FROM u)",
+        "SELECT a FROM t WHERE EXISTS (SELECT * FROM u) AND NOT EXISTS (SELECT * FROM u)",
         "SELECT a FROM t WHERE a LIKE 'x%' AND a || b NOT LIKE c || '_'",
         "SELECT a FROM t WHERE a IS NULL AND t.b IS NOT NULL",
     ]);
@@ -85,6 +92,7 @@ fn predicates() {
             "Expected: NULL",
         ),
         ("SELECT a FROM t WHERE a + 1 IS NULL", "a column before IS"),
+        ("SELECT a FROM t WHERE EXISTS (a)", "JOIN"),
     ]);
 }
 

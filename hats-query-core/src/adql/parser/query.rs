@@ -1,35 +1,200 @@
-//! Queries and clauses of SELECT.
+//! Queries, set operations and clauses of SELECT.
 
 use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
 use super::expression::ExpressionKind;
+use super::table::table_alias;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{
-    CastKind, DataType, Distinct, Expr, GroupByExpr, LimitClause, ObjectName, Offset, OffsetRows,
-    OrderBy, OrderByExpr, OrderByKind, OrderByOptions, OrderBySort, Query, Select, SelectFlavor,
-    SelectItem, SelectItemQualifiedWildcardKind, SetExpr, TableWithJoins, Value,
-    WildcardAdditionalOptions,
+    CastKind, Cte, DataType, Distinct, Expr, GroupByExpr, LimitClause, ObjectName, Offset,
+    OffsetRows, OrderBy, OrderByExpr, OrderByKind, OrderByOptions, OrderBySort, Query, Select,
+    SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, SetOperator, SetQuantifier,
+    TableWithJoins, Value, WildcardAdditionalOptions, With,
 };
 use datafusion::sql::sqlparser::keywords::Keyword;
-use datafusion::sql::sqlparser::tokenizer::Token;
+use datafusion::sql::sqlparser::tokenizer::{Location, Token};
+
+/// `<query_set_expression>` or a part of it.
+pub(super) enum SetOperand {
+    /// A single SELECT and the number of rows given by its TOP
+    Select(Box<Select>, Option<u64>),
+    /// `( <select_expression> )` and its location
+    Parenthesized(Box<Query>, Location),
+    /// A set operation
+    Operation(Box<SetExpr>),
+}
+
+impl SetOperand {
+    /// The operand as a part of a set operation.
+    fn into_set_expr(self) -> Box<SetExpr> {
+        match self {
+            Self::Select(select, None) => Box::new(SetExpr::Select(select)),
+            // TOP limits this SELECT only, so it must be in its own query
+            Self::Select(select, top) => Box::new(SetExpr::Query(Box::new(query(
+                Box::new(SetExpr::Select(select)),
+                None,
+                top,
+                None,
+            )))),
+            Self::Parenthesized(query, _) => Box::new(SetExpr::Query(query)),
+            Self::Operation(operation) => operation,
+        }
+    }
+}
+
+/// Keywords which start a query, WITH is here to report that it is not allowed in subqueries.
+const SELECT_KEYWORDS: &[Keyword] = &[Keyword::SELECT, Keyword::WITH];
 
 impl AdqlParser {
     /// `<query_specification>`
     pub(super) fn parse_query_specification(&mut self) -> Result<Query> {
-        let (select, top) = self.parse_select_query()?;
-        let order_by = self.parse_optional_order_by()?;
-        let offset = self.parse_optional_offset()?;
-        // TOP is applied after ORDER BY and OFFSET, see ADQL 2.1 Section 4.10.1
-        Ok(query(
-            Box::new(SetExpr::Select(select)),
-            order_by,
-            top,
-            offset,
-        ))
+        let with = if self.consume_keyword_since(AdqlVersion::V2_1, Keyword::WITH)? {
+            // RECURSIVE is not reserved, so it may also be a name
+            if self.tokens.peek_keyword(Keyword::RECURSIVE)
+                && matches!(self.tokens.peek_nth(1), Token::Word(word) if word.keyword != Keyword::AS)
+            {
+                return self.tokens.unexpected(
+                    "a name of the common table expression, since ADQL has no recursive ones",
+                );
+            }
+            Some(With {
+                with_token: AttachedToken::empty(),
+                recursive: false,
+                cte_tables: self.comma_separated(Self::parse_with_query)?,
+            })
+        } else {
+            None
+        };
+        let query = self.parse_select_expression(None)?;
+        Ok(Query { with, ..query })
     }
 
-    /// `<select_query>`, returns it and the number of rows given by its TOP
-    fn parse_select_query(&mut self) -> Result<(Box<Select>, Option<u64>)> {
+    /// `<with_query>`
+    fn parse_with_query(&mut self) -> Result<Cte> {
+        let name = self.parse_identifier("a name of the common table expression")?;
+        self.tokens.expect_keyword(Keyword::AS)?;
+        Ok(Cte {
+            alias: table_alias(false, name),
+            query: self.parse_parenthesized_select()?,
+            from: None,
+            materialized: None,
+            closing_paren_token: AttachedToken::empty(),
+        })
+    }
+
+    /// `( <select_expression> )`
+    fn parse_parenthesized_select(&mut self) -> Result<Box<Query>> {
+        let query = self.parenthesized(|parser| parser.parse_select_expression(None))?;
+        Ok(Box::new(query))
+    }
+
+    /// The number of the next left parentheses.
+    pub(super) fn count_parentheses(&self) -> usize {
+        // Deeper expressions are rejected anyway, and looking too far ahead is slow
+        (0..=self.remaining_depth)
+            .take_while(|&n| *self.tokens.peek_nth(n) == Token::LParen)
+            .count()
+    }
+
+    /// Whether the next tokens are parentheses followed by SELECT.
+    pub(super) fn peek_parenthesized_select(&self) -> bool {
+        let n_parentheses = self.count_parentheses();
+        n_parentheses > 0
+            && self
+                .tokens
+                .peek_nth_any_keyword(n_parentheses, SELECT_KEYWORDS)
+    }
+
+    /// Whether the next token is SELECT.
+    pub(super) fn peek_select(&self) -> bool {
+        self.tokens.peek_nth_any_keyword(0, SELECT_KEYWORDS)
+    }
+
+    /// `<select_expression>`, `first` is its first operand if it is already parsed.
+    pub(super) fn parse_select_expression(&mut self, first: Option<SetOperand>) -> Result<Query> {
+        let body = self.parse_query_set_expression(first)?;
+        let order_by = self.parse_optional_order_by()?;
+        let offset = self.parse_optional_offset()?;
+        Ok(match body {
+            // TOP is applied after ORDER BY and OFFSET, see ADQL 2.1 Section 4.10.1
+            SetOperand::Select(select, top) => {
+                query(Box::new(SetExpr::Select(select)), order_by, top, offset)
+            }
+            operand => query(operand.into_set_expr(), order_by, None, offset),
+        })
+    }
+
+    /// `<query_set_expression>`
+    fn parse_query_set_expression(&mut self, first: Option<SetOperand>) -> Result<SetOperand> {
+        let mut left = self.parse_query_set_term(first)?;
+        loop {
+            let op = if self.consume_set_operator(Keyword::UNION)? {
+                SetOperator::Union
+            } else if self.consume_set_operator(Keyword::EXCEPT)? {
+                SetOperator::Except
+            } else {
+                return Ok(left);
+            };
+            let set_quantifier = self.parse_set_quantifier();
+            let right = self.parse_query_set_term(None)?;
+            left = set_operation(left, op, set_quantifier, right);
+        }
+    }
+
+    /// `<query_set_term>`, INTERSECT is evaluated before UNION and EXCEPT
+    fn parse_query_set_term(&mut self, first: Option<SetOperand>) -> Result<SetOperand> {
+        let mut left = match first {
+            Some(operand) => operand,
+            None => self.parse_query_set_primary()?,
+        };
+        if let SetOperand::Parenthesized(_, location) = left {
+            self.require(AdqlVersion::V2_1, "A query in parentheses", location)?;
+        }
+        while self.consume_set_operator(Keyword::INTERSECT)? {
+            let set_quantifier = self.parse_set_quantifier();
+            let right = self.parse_query_set_primary()?;
+            left = set_operation(left, SetOperator::Intersect, set_quantifier, right);
+        }
+        Ok(left)
+    }
+
+    /// Consumes the next token if it is the given set operator, returns whether it is.
+    fn consume_set_operator(&mut self, keyword: Keyword) -> Result<bool> {
+        let consumed = self.consume_keyword_since(AdqlVersion::V2_1, keyword)?;
+        if consumed {
+            self.count_operation()?;
+        }
+        Ok(consumed)
+    }
+
+    /// `[ ALL ]` after a set operator
+    fn parse_set_quantifier(&mut self) -> SetQuantifier {
+        if self.tokens.consume_keyword(Keyword::ALL) {
+            SetQuantifier::All
+        } else {
+            SetQuantifier::None
+        }
+    }
+
+    /// `<query_set_primary>`
+    fn parse_query_set_primary(&mut self) -> Result<SetOperand> {
+        let location = self.tokens.location();
+        if self.tokens.peek().token == Token::LParen {
+            return Ok(SetOperand::Parenthesized(
+                self.parse_parenthesized_select()?,
+                location,
+            ));
+        }
+        if self.tokens.peek_keyword(Keyword::WITH) {
+            return self
+                .tokens
+                .unexpected("SELECT, since WITH is allowed at the start of the query only");
+        }
+        self.parse_select_query()
+    }
+
+    /// `<select_query>`
+    fn parse_select_query(&mut self) -> Result<SetOperand> {
         self.tokens.expect_keyword(Keyword::SELECT)?;
         // ALL is the default
         let distinct = if self.tokens.consume_keyword(Keyword::DISTINCT) {
@@ -70,7 +235,7 @@ impl AdqlParser {
             having,
             ..select(projection, from)
         };
-        Ok((Box::new(select), top))
+        Ok(SetOperand::Select(Box::new(select), top))
     }
 
     /// `<select_sublist>` or `*`
@@ -191,6 +356,20 @@ impl AdqlParser {
     }
 }
 
+fn set_operation(
+    left: SetOperand,
+    op: SetOperator,
+    set_quantifier: SetQuantifier,
+    right: SetOperand,
+) -> SetOperand {
+    SetOperand::Operation(Box::new(SetExpr::SetOperation {
+        op,
+        set_quantifier,
+        left: left.into_set_expr(),
+        right: right.into_set_expr(),
+    }))
+}
+
 /// Casts a numeric constant, so DataFusion doesn't take it for a position of a selected column.
 fn not_position(constant: Expr) -> Expr {
     Expr::Cast {
@@ -233,6 +412,18 @@ fn select(projection: Vec<SelectItem>, from: Vec<TableWithJoins>) -> Select {
         value_table_mode: None,
         flavor: SelectFlavor::Standard,
     }
+}
+
+/// `SELECT * FROM table`
+pub(super) fn select_all(table: TableWithJoins) -> Query {
+    let projection = vec![SelectItem::Wildcard(WildcardAdditionalOptions::default())];
+    let select = select(projection, vec![table]);
+    query(
+        Box::new(SetExpr::Select(Box::new(select))),
+        None,
+        None,
+        None,
+    )
 }
 
 /// A query with the given clauses.

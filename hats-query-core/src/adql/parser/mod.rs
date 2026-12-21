@@ -9,6 +9,8 @@
 //! [`AdqlParser::require`](adql_parser::AdqlParser::require).
 //!
 //! Where the grammar of ADQL 2.1 disagrees with its text or with SQL-92, which ADQL is based on:
+//! - INTERSECT is evaluated before UNION and EXCEPT, by Section 4.6.6.
+//! - Joins must have either NATURAL or a join condition, by SQL-92 and Lyonetia.
 //! - There is no `%` operator, though an example in Section 4.5.1 has it. MOD is the same.
 //!
 //! What is allowed besides the grammar:

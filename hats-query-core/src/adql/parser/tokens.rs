@@ -70,6 +70,11 @@ impl Tokens {
         self.0.peek_keyword(keyword)
     }
 
+    /// Whether the token after `n` next ones is one of the given keywords.
+    pub(super) fn peek_nth_any_keyword(&self, n: usize, keywords: &[Keyword]) -> bool {
+        matches!(self.peek_nth(n), Token::Word(word) if keywords.contains(&word.keyword))
+    }
+
     /// Consumes the next token if it is the given keyword, returns whether it is.
     pub(super) fn consume_keyword(&mut self, keyword: Keyword) -> bool {
         self.0.parse_keyword(keyword)

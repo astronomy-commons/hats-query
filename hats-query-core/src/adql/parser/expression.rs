@@ -241,9 +241,18 @@ impl AdqlParser {
         if !self.tokens.consume_keyword(Keyword::NOT) {
             return self.parse_predicate();
         }
-        let expr = Expr::UnaryOp {
-            op: UnaryOperator::Not,
-            expr: Box::new(self.parse_predicate()?.into_condition()?),
+        let expr = match self.parse_predicate()?.into_condition()? {
+            Expr::Exists {
+                subquery,
+                negated: false,
+            } => Expr::Exists {
+                subquery,
+                negated: true,
+            },
+            expr => Expr::UnaryOp {
+                op: UnaryOperator::Not,
+                expr: Box::new(expr),
+            },
         };
         Ok(Expression::condition(expr, location))
     }
@@ -251,6 +260,13 @@ impl AdqlParser {
     /// `<predicate>`, `<value_expression>` or `<search_condition>` in parentheses
     fn parse_predicate(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
+        if self.tokens.consume_keyword(Keyword::EXISTS) {
+            let expr = Expr::Exists {
+                subquery: self.parse_subquery()?,
+                negated: false,
+            };
+            return Ok(Expression::condition(expr, location));
+        }
         let left = self.parse_operand()?;
         let expr = if let Some(op) = self.parse_comparison_operator() {
             binary(left.into_value()?, op, self.parse_value_expression()?)
@@ -318,6 +334,13 @@ impl AdqlParser {
     /// `<in_predicate>` after IN
     fn parse_in(&mut self, left: Expression, negated: bool) -> Result<Expr> {
         let expr = Box::new(left.into_value()?);
+        if self.peek_subquery() {
+            return Ok(Expr::InSubquery {
+                expr,
+                subquery: self.parse_subquery()?,
+                negated,
+            });
+        }
         let list =
             self.parenthesized(|parser| parser.comma_separated(Self::parse_value_expression))?;
         Ok(Expr::InList {
@@ -450,6 +473,12 @@ impl AdqlParser {
     /// `<value_expression>` or `<search_condition>` in parentheses
     fn parse_parenthesized_expression(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
+        if self.peek_parenthesized_select() {
+            return Err(error_at(
+                "ADQL has no scalar subqueries, they are allowed in FROM, IN and EXISTS only",
+                location,
+            ));
+        }
         let inner = self.parenthesized(Self::parse_expression)?;
         let kind = match inner.kind {
             kind @ (ExpressionKind::Condition | ExpressionKind::Literal) => kind,

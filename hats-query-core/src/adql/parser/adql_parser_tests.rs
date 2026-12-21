@@ -65,6 +65,7 @@ fn reserved_words() {
             format!("SELECT a FROM s.{word}"),
             format!("SELECT a FROM t AS {word}"),
             format!("SELECT a FROM t {word}"),
+            format!("SELECT a FROM t JOIN u USING ({word})"),
             format!("SELECT a FROM t WHERE {word} = 1"),
             format!("SELECT a FROM t GROUP BY {word}"),
             format!("SELECT a FROM t ORDER BY {word}"),
@@ -223,6 +224,16 @@ fn nesting_within_limit() {
             "(".repeat(N),
             ")".repeat(N)
         ),
+        format!(
+            "SELECT a FROM t WHERE {}a = 1{}",
+            "a IN (SELECT a FROM t WHERE ".repeat(N),
+            ")".repeat(N)
+        ),
+        format!(
+            "{}SELECT a FROM t{}",
+            "SELECT a FROM (".repeat(N),
+            ") AS q".repeat(N)
+        ),
     ] {
         if let Err(err) = parse_adql(&query, options(AdqlVersion::V2_1), RECURSION_LIMIT) {
             panic!("{query}: {err}");
@@ -239,6 +250,10 @@ fn long_chains() {
         ("SELECT a {} FROM t", "|| a ", 1),
         ("SELECT a FROM t WHERE a = 0 {}", "OR a = 1 ", 1),
         ("SELECT a FROM t WHERE a = 0 {}", "AND a = 1 ", 1),
+        // Each set operation adds both an operator and a table
+        ("SELECT a FROM t {}", "UNION SELECT a FROM t ", 2),
+        ("SELECT a FROM t {}", "INTERSECT SELECT a FROM t ", 2),
+        ("SELECT a FROM t {}", "JOIN t USING (a) ", 1),
         ("SELECT a FROM t {}", ", t ", 1),
     ] {
         let chain = |n| query.replace("{}", &operation.repeat(n));

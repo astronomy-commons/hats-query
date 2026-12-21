@@ -20,6 +20,12 @@ pub(super) type Result<T> = std::result::Result<T, ParserError>;
 ///
 /// TOP is returned as LIMIT, which has the same meaning, but is supported by DataFusion.
 pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Query> {
+    let max_length = options.limits.max_length;
+    if query.len() > max_length {
+        return Err(ParserError::ParserError(format!(
+            "The query is longer than {max_length} bytes"
+        )));
+    }
     let mut parser = AdqlParser {
         tokens: Tokens::new(query, options.version)?,
         version: options.version,

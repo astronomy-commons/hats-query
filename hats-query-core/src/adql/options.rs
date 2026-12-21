@@ -24,6 +24,11 @@ pub struct AdqlOptions {
 /// Limits of the size of ADQL queries, which keep the parser and the planner within their stacks.
 #[derive(Debug, Clone, Copy)]
 pub struct AdqlLimits {
+    /// The maximum length of the query in bytes.
+    ///
+    /// Time and memory of parsing and planning grow with the length, which the other limits don't
+    /// bound, for example in a long list of `IN`. It is checked before anything else.
+    pub max_length: usize,
     /// The maximum nesting of parentheses, including ones of subqueries and functions.
     pub max_nesting: usize,
     /// The maximum total number of tables and operators joining expressions or queries in chains.

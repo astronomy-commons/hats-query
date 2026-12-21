@@ -26,6 +26,17 @@ pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
     }
 }
 
+/// The options without the limit of length, to check the other limits with long queries.
+pub(super) const fn any_length(options: AdqlOptions) -> AdqlOptions {
+    AdqlOptions {
+        limits: AdqlLimits {
+            max_length: usize::MAX,
+            ..options.limits
+        },
+        ..options
+    }
+}
+
 /// Parses the query and prints it back as SQL.
 pub(super) fn reprint(query: &str, version: AdqlVersion) -> Result<String, ParserError> {
     parse_adql(query, options(version)).map(|query| query.to_string())

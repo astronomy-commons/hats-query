@@ -37,6 +37,7 @@ impl Engine {
         features: AdqlFeatures::ALL,
         function_prefixes: &[],
         limits: AdqlLimits {
+            max_length: 64 * 1024,
             max_nesting: 51,
             max_operations: 100,
         },

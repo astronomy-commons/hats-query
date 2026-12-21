@@ -3,7 +3,7 @@
 use super::*;
 use crate::adql::options::AdqlLimits;
 use crate::adql::test_utils::{
-    LIMITS, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
+    LIMITS, any_length, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
 };
 use crate::tests::lyonetia::{check_case, get_all_test_cases, test_report};
 
@@ -244,6 +244,20 @@ fn error_location() {
 }
 
 #[test]
+fn length_limit() {
+    let query = |length| format!("SELECT a FROM t{}", " ".repeat(length - 15));
+    let options = options(AdqlVersion::V2_1);
+    let max_length = LIMITS.max_length;
+    assert!(parse_adql(&query(max_length), options).is_ok());
+    assert_eq!(
+        parse_adql(&query(max_length + 1), options),
+        Err(ParserError::ParserError(format!(
+            "The query is longer than {max_length} bytes"
+        )))
+    );
+}
+
+#[test]
 fn recursion_limit() {
     let nesting = |max_nesting| AdqlOptions {
         limits: AdqlLimits {
@@ -305,12 +319,17 @@ fn long_chains() {
         ("SELECT a FROM t {}", ", t ", 1),
     ] {
         let chain = |n| query.replace("{}", &operation.repeat(n));
+        let options = any_length(options(AdqlVersion::V2_1));
         let limit = (LIMITS.max_operations - 1) / n_per_link;
-        let result = parse_adql(&chain(limit), options(AdqlVersion::V2_1));
+        let result = parse_adql(&chain(limit), options);
         assert!(result.is_ok(), "{query}, {operation}: {result:?}");
         // Much longer ones must not overflow the stack
         for n in [limit + 1, 30_000] {
-            assert_invalid_in(AdqlVersion::V2_1, &[(&chain(n), "operators and tables")]);
+            let err = parse_adql(&chain(n), options).unwrap_err().to_string();
+            assert!(
+                err.contains("operators and tables"),
+                "{query}, {operation}: {err}"
+            );
         }
     }
 }
@@ -322,7 +341,7 @@ fn long_whitespace() {
     const N: usize = LIMITS.max_nesting;
     let open = format!("({}", " ".repeat(10_000));
     let query = format!("SELECT {}1{} FROM t", open.repeat(N), ")".repeat(N));
-    parse_adql(&query, options(AdqlVersion::V2_1)).unwrap();
+    parse_adql(&query, any_length(options(AdqlVersion::V2_1))).unwrap();
 }
 
 /// A query with an optional feature is valid only if the feature is supported.

@@ -1,7 +1,7 @@
 //! Unit tests of [`crate::adql::context`].
 
 use super::*;
-use crate::adql::test_utils::options;
+use crate::adql::test_utils::{any_length, options};
 use crate::adql::{AdqlFeatures, AdqlVersion, FunctionPrefix, register_adql};
 use datafusion::arrow::array::{AsArray, Float64Array, Int64Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::Int64Type;
@@ -303,7 +303,7 @@ async fn version() {
 }
 
 /// The server must not crash on malicious queries, the default stack of test threads is 2 MiB, the
-/// same as of Tokio workers.
+/// same as of Tokio workers. There is no limit of length, the stack must be safe without it.
 #[tokio::test]
 async fn deep_nesting() {
     const N: usize = 10_000;
@@ -322,7 +322,7 @@ async fn deep_nesting() {
         "SELECT 1 FROM (".repeat(N),
     ] {
         let err = context()
-            .adql(&query, OPTIONS)
+            .adql(&query, any_length(OPTIONS))
             .await
             .unwrap_err()
             .to_string();

@@ -1,10 +1,5 @@
 //! Mathematical functions of ADQL 2.1 Section 2.3, which DataFusion doesn't have.
-//!
-//! DataFusion also implements a lot of mathematical functions, we declare them them with
-//! "linccfw_" prefix as required by Section 4.3.1 of ADQL 2.1.
 
-use crate::adql::ADQL_UDF_PREFIX;
-use crate::adql::renamed::Renamed;
 use datafusion::arrow::compute::kernels::numeric::rem;
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::Result as DFResult;
@@ -15,36 +10,6 @@ use datafusion::logical_expr::{
 };
 use datafusion::prelude::*;
 use std::sync::Arc;
-
-/// Non-ADQL DataFusion math functions, exposed as UDFs with ADQL_UDF_PREFIX
-fn datafusion_udfs() -> [Arc<ScalarUDF>; 16] {
-    [
-        math::acosh(),
-        math::asinh(),
-        math::atanh(),
-        math::cbrt(),
-        math::ceil(),
-        math::cosh(),
-        math::factorial(),
-        math::gcd(),
-        math::isnan(),
-        math::iszero(),
-        math::lcm(),
-        math::log2(),
-        math::nanvl(),
-        math::signum(),
-        math::sinh(),
-        math::tanh(),
-    ]
-}
-
-/// Registers DataFusion's mathematical functions, which ADQL doesn't have, with the prefix.
-pub(super) fn register_prefixed_udfs(ctx: &SessionContext) {
-    for udf in datafusion_udfs() {
-        let name = format!("{ADQL_UDF_PREFIX}{}", udf.name());
-        ctx.register_udf(Renamed::new(name, udf).into());
-    }
-}
 
 /// ADQL MOD(x, y): remainder of x / y, defined for doubles only
 pub(super) fn modulo() -> ScalarUDF {

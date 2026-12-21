@@ -1,6 +1,5 @@
 //! Tools for ADQL support.
 
-mod common;
 mod context;
 mod dialect;
 mod features;
@@ -17,7 +16,6 @@ mod renamed;
 mod test_utils;
 mod version;
 
-use common::ADQL_UDF_PREFIX;
 pub use context::AdqlContext;
 pub use features::{AdqlFeature, AdqlFeatures};
 pub(crate) use identifier::{

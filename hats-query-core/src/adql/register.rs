@@ -93,7 +93,6 @@ pub fn register_adql(ctx: &SessionContext) {
             }
         }
     }
-    math::register_prefixed_udfs(ctx);
 }
 
 #[cfg(test)]

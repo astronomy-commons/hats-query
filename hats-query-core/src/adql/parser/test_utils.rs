@@ -1,0 +1,46 @@
+//! Helpers for tests of the parser.
+
+use super::adql_parser::{Result, parse_adql};
+use crate::adql::options::AdqlOptions;
+use crate::adql::version::AdqlVersion;
+
+/// The default of DataFusion
+pub(super) const RECURSION_LIMIT: usize = 51;
+
+pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
+    AdqlOptions { version }
+}
+
+/// Parses the query and prints it back as SQL.
+pub(super) fn reprint(query: &str, version: AdqlVersion) -> Result<String> {
+    parse_adql(query, options(version), RECURSION_LIMIT).map(|query| query.to_string())
+}
+
+/// Checks that the queries are valid in both versions and are printed back with no changes.
+pub(super) fn assert_unchanged(queries: &[&str]) {
+    for query in queries {
+        for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+            assert_eq!(reprint(query, version).as_deref(), Ok(*query), "{version}");
+        }
+    }
+}
+
+/// Checks that the queries are invalid in both versions, and the error has the given text.
+pub(super) fn assert_invalid(queries: &[(&str, &str)]) {
+    for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+        assert_invalid_in(version, queries);
+    }
+}
+
+/// Checks that the queries are invalid in the version, and the error has the given text.
+pub(super) fn assert_invalid_in(version: AdqlVersion, queries: &[(&str, &str)]) {
+    for (query, message) in queries {
+        match reprint(query, version) {
+            Ok(output) => panic!("{query} is valid in {version}: {output}"),
+            Err(err) => {
+                let err = err.to_string();
+                assert!(err.contains(message), "{query} in {version}: {err}");
+            }
+        }
+    }
+}

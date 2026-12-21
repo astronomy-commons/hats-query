@@ -1,0 +1,201 @@
+//! Unit tests of [`crate::adql::parser::adql_parser`].
+
+use super::*;
+use crate::adql::parser::test_utils::{
+    RECURSION_LIMIT, assert_invalid, assert_invalid_in, assert_unchanged, options, reprint,
+};
+
+/// Words of other SQL dialects, reserved by sqlparser, are not reserved by ADQL.
+#[test]
+fn not_reserved_words() {
+    for word in [
+        "limit",
+        "qualify",
+        "window",
+        "returning",
+        "array",
+        "lateral",
+        "pivot",
+        "sample",
+        "format",
+        "settings",
+        "cluster",
+        "semi",
+        "anti",
+        "struct",
+        "map",
+        "recursive",
+        "filter",
+        "over",
+        "row",
+        "replace",
+        "type",
+        "trim_array",
+        "substr",
+        "ceil",
+        "t",
+    ] {
+        assert_unchanged(&[
+            &format!("SELECT {word} FROM {word}"),
+            &format!("SELECT {word}.{word} AS {word} FROM {word} AS {word}"),
+        ]);
+        for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
+            assert_eq!(
+                reprint(&format!("SELECT a {word} FROM b {word}"), version),
+                Ok(format!("SELECT a AS {word} FROM b {word}"))
+            );
+        }
+    }
+}
+
+/// Reserved words may be used as names only if delimited, see ADQL 2.1 Section 2.1.6.
+#[test]
+fn reserved_words() {
+    for word in [
+        "size", "SIZE", "Date", "year", "user", "value", "zone", "point", "Contains", "distance",
+        "area", "log", "Top", "count", "lower", "case",
+    ] {
+        for query in [
+            format!("SELECT {word} FROM t"),
+            format!("SELECT t.{word} FROM t"),
+            format!("SELECT a AS {word} FROM t"),
+            format!("SELECT a {word} FROM t"),
+            format!("SELECT a FROM {word}"),
+            format!("SELECT a FROM s.{word}"),
+            format!("SELECT a FROM t AS {word}"),
+            format!("SELECT a FROM t {word}"),
+        ] {
+            assert_invalid(&[(&query, "")]);
+            assert_eq!(
+                reprint(
+                    &query.replace(word, &format!("\"{word}\"")),
+                    AdqlVersion::V2_1
+                )
+                .err(),
+                None,
+                "{query}"
+            );
+        }
+    }
+    assert_invalid(&[("SELECT size FROM t", "size, which is a reserved word")]);
+}
+
+/// ADQL 2.0 doesn't reserve all the words ADQL 2.1 does.
+#[test]
+fn reserved_words_of_versions() {
+    for word in ["bigint", "cot", "ilike", "in_unit", "offset"] {
+        let query = format!("SELECT {word} FROM t AS {word}");
+        assert_eq!(reprint(&query, AdqlVersion::V2_0), Ok(query.clone()));
+        assert_invalid_in(AdqlVersion::V2_1, &[(&query, "reserved word of ADQL 2.1")]);
+    }
+}
+
+#[test]
+fn identifiers() {
+    assert_unchanged(&[
+        r#"SELECT a1_, "_a", "1", "a ""b"" c", "ä" FROM "my schema"."my.table""#,
+        "SELECT cat.sch.tab.col, tab.col FROM cat.sch.tab",
+        "SELECT cat.sch.tab.*, tab.* FROM cat.sch.tab",
+    ]);
+    assert_invalid(&[
+        ("SELECT _a FROM t", "found: _"),
+        ("SELECT ä FROM t", "found: ä"),
+        ("SELECT a$ FROM t", ""),
+        ("SELECT 1a FROM t", "whitespace"),
+        (r#"SELECT "" FROM t"#, "Expected"),
+        ("SELECT `a` FROM t", "Expected"),
+        ("SELECT [a] FROM t", "Expected"),
+        (r#"SELECT "a FROM t"#, "close delimiter"),
+        ("SELECT a.b.c.d.e FROM t", "at most 4 parts"),
+        ("SELECT a FROM a.b.c.d", "at most 3 parts"),
+        ("SELECT a.b.c.d.* FROM t", "Expected: *"),
+        ("SELECT a. FROM t", "FROM, which is a reserved word"),
+    ]);
+}
+
+#[test]
+fn literals() {
+    assert_unchanged(&[
+        "SELECT 0, 12, 12., 12.5, .5, 1e5, 1.5E-10, 1.E+3, .5e1 FROM t",
+        "SELECT '', 'a', 'it''s', 'a \"b\" -- c', '\\' FROM t",
+    ]);
+    assert_invalid(&[
+        ("SELECT 1.2.3 FROM t", "whitespace"),
+        ("SELECT 1e FROM t", "whitespace"),
+        ("SELECT 10L FROM t", "Invalid number"),
+        ("SELECT 1_000 FROM t", ""),
+        ("SELECT 0x1F FROM t", ""),
+        ("SELECT TOP 10a FROM t", "whitespace"),
+        ("SELECT 1FROM t", "whitespace"),
+        ("SELECT 'a FROM t", "Unterminated"),
+        ("SELECT N'a' FROM t", ""),
+        ("SELECT x'1F' FROM t", ""),
+        ("SELECT $1 FROM t", ""),
+        ("SELECT ? FROM t", ""),
+    ]);
+}
+
+/// Only ADQL 2.0 allows to split a string.
+#[test]
+fn split_strings() {
+    let query = "SELECT 'a' 'b''' -- comment\n 'c' FROM t";
+    assert_eq!(
+        reprint(query, AdqlVersion::V2_0).as_deref(),
+        Ok("SELECT 'ab''c' FROM t")
+    );
+    assert_invalid_in(AdqlVersion::V2_1, &[(query, "found: 'b''")]);
+}
+
+/// Only queries are supported.
+#[test]
+fn other_statements() {
+    assert_invalid(&[
+        ("DROP TABLE t", "SELECT"),
+        ("INSERT INTO t SELECT * FROM u", "SELECT"),
+        ("CREATE TABLE t (a INTEGER)", "SELECT"),
+        ("EXPLAIN SELECT * FROM t", "SELECT"),
+        ("VALUES (1)", "SELECT"),
+        ("SELECT a INTO u FROM t", "FROM"),
+        ("SELECT a FROM t FOR UPDATE", "end of the query"),
+    ]);
+}
+
+#[test]
+fn recursion_limit() {
+    let query = "SELECT ((a)) FROM t";
+    assert!(parse_adql(query, options(AdqlVersion::V2_1), 2).is_ok());
+    assert_eq!(
+        parse_adql(query, options(AdqlVersion::V2_1), 1),
+        Err(ParserError::RecursionLimitExceeded)
+    );
+}
+
+/// Long chains are not nested, but their number of operators is limited.
+#[test]
+fn long_chains() {
+    for (query, operation, n_per_link) in [
+        ("SELECT 1 {} FROM t", "+ 1 ", 1),
+        ("SELECT 1 {} FROM t", "* 1 ", 1),
+        ("SELECT a {} FROM t", "|| a ", 1),
+        ("SELECT a FROM t {}", ", t ", 1),
+    ] {
+        let chain = |n| query.replace("{}", &operation.repeat(n));
+        let limit = (MAX_OPERATIONS - 1) / n_per_link;
+        let result = parse_adql(&chain(limit), options(AdqlVersion::V2_1), RECURSION_LIMIT);
+        assert!(result.is_ok(), "{query}, {operation}: {result:?}");
+        // Much longer ones must not overflow the stack
+        for n in [limit + 1, 30_000] {
+            assert_invalid_in(AdqlVersion::V2_1, &[(&chain(n), "operators and tables")]);
+        }
+    }
+}
+
+/// Whitespaces inside of nested parentheses are not read again at each level, which would make this
+/// test take minutes.
+#[test]
+fn long_whitespace() {
+    const N: usize = RECURSION_LIMIT;
+    let open = format!("({}", " ".repeat(10_000));
+    let query = format!("SELECT {}1{} FROM t", open.repeat(N), ")".repeat(N));
+    parse_adql(&query, options(AdqlVersion::V2_1), RECURSION_LIMIT).unwrap();
+}

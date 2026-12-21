@@ -1,0 +1,124 @@
+//! Tokens of an ADQL query.
+
+use super::adql_parser::{Result, error_at};
+use crate::adql::dialect::AdqlDialect;
+use datafusion::sql::sqlparser::keywords::Keyword;
+use datafusion::sql::sqlparser::parser::Parser;
+use datafusion::sql::sqlparser::tokenizer::{
+    Location, Token, TokenWithSpan, Tokenizer, Whitespace, Word,
+};
+
+/// Cursor over the tokens of a query, they follow the lexical rules of ADQL.
+///
+/// It hides the sqlparser parser, so its SQL grammar can't be used by mistake. Keywords are matched
+/// in any letter case, but never with delimited identifiers.
+pub(super) struct Tokens(Parser<'static>);
+
+impl Tokens {
+    /// Splits the query to tokens, checks the lexical rules which sqlparser doesn't follow.
+    pub(super) fn new(query: &str) -> Result<Self> {
+        let mut tokens = Tokenizer::new(&AdqlDialect, query).tokenize_with_location()?;
+        for token in &tokens {
+            check_token(token)?;
+        }
+        for [left, right] in tokens.array_windows() {
+            check_separated(left, right)?;
+        }
+        // Looking ahead goes through whitespaces again and again, which is slow if there are many
+        tokens.retain(|token| !matches!(token.token, Token::Whitespace(_)));
+        Ok(Self(
+            Parser::new(&AdqlDialect).with_tokens_with_locations(tokens),
+        ))
+    }
+
+    /// The next token.
+    pub(super) fn peek(&self) -> &TokenWithSpan {
+        self.0.peek_token_ref()
+    }
+
+    /// The token after `n` next ones.
+    pub(super) fn peek_nth(&self, n: usize) -> &Token {
+        &self.0.peek_nth_token_ref(n).token
+    }
+
+    /// The last consumed token.
+    pub(super) fn previous(&self) -> &TokenWithSpan {
+        self.0.get_current_token()
+    }
+
+    /// Place of the next token.
+    pub(super) fn location(&self) -> Location {
+        self.peek().span.start
+    }
+
+    /// Consumes the next token, whatever it is.
+    pub(super) fn advance(&mut self) {
+        self.0.advance_token();
+    }
+
+    /// Consumes the next token if it is the given one, returns whether it is.
+    pub(super) fn consume(&mut self, token: &Token) -> bool {
+        self.0.consume_token(token)
+    }
+
+    /// Consumes the given token, returns an error if it is not the next one.
+    pub(super) fn expect(&mut self, token: &Token) -> Result<()> {
+        self.0.expect_token(token).map(|_| ())
+    }
+
+    pub(super) fn peek_keyword(&self, keyword: Keyword) -> bool {
+        self.0.peek_keyword(keyword)
+    }
+
+    /// Consumes the next token if it is the given keyword, returns whether it is.
+    pub(super) fn consume_keyword(&mut self, keyword: Keyword) -> bool {
+        self.0.parse_keyword(keyword)
+    }
+
+    /// Consumes the given keyword, returns an error if it is not the next token.
+    pub(super) fn expect_keyword(&mut self, keyword: Keyword) -> Result<()> {
+        self.0.expect_keyword_is(keyword)
+    }
+
+    /// An error for the next token not being the `expected` one.
+    pub(super) fn unexpected<T>(&self, expected: &str) -> Result<T> {
+        self.0.expected_ref(expected, self.peek())
+    }
+}
+
+/// Rejects tokens which are not in ADQL.
+fn check_token(token: &TokenWithSpan) -> Result<()> {
+    match &token.token {
+        Token::Whitespace(Whitespace::MultiLineComment(_)) => Err(error_at(
+            "ADQL has no /* */ comments, start each line of the comment with --",
+            token.span.start,
+        )),
+        // sqlparser allows the "L" suffix
+        Token::Number(_, true) => Err(error_at(
+            format!("Invalid number: {token}"),
+            token.span.start,
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Rejects a number followed by a number or a word with nothing in between.
+///
+/// See SQL-92 Section 5.2 `<token> and <separator>`.
+fn check_separated(left: &TokenWithSpan, right: &TokenWithSpan) -> Result<()> {
+    match (&left.token, &right.token) {
+        (
+            Token::Number(..),
+            Token::Number(..)
+            | Token::Word(Word {
+                quote_style: None, ..
+            }),
+        ) => Err(error_at(
+            format!(
+                "Expected: a whitespace or an operator after the number {left}, found: {right}"
+            ),
+            right.span.start,
+        )),
+        _ => Ok(()),
+    }
+}

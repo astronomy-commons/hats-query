@@ -34,11 +34,11 @@ impl FunctionPrefix {
         let Some((&first, mut rest)) = name.split_first() else {
             return None;
         };
-        if !is_identifier_start(first as char) {
+        if !is_identifier_start(first) {
             return None;
         }
         while let Some((&byte, tail)) = rest.split_first() {
-            if !is_identifier_part(byte as char) {
+            if !is_identifier_part(byte) {
                 return None;
             }
             rest = tail;
@@ -57,7 +57,7 @@ impl FunctionPrefix {
             .is_some_and(|(prefix, name)| {
                 prefix.eq_ignore_ascii_case(self.0)
                     && !name.is_empty()
-                    && name.chars().all(is_identifier_part)
+                    && name.bytes().all(is_identifier_part)
             })
     }
 }

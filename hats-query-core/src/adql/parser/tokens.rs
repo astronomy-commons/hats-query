@@ -92,19 +92,47 @@ impl Tokens {
 }
 
 /// Rejects tokens which are not in ADQL.
+///
+/// Only tokens of ADQL are allowed, so a new kind of token in sqlparser is rejected too.
 fn check_token(token: &TokenWithSpan) -> Result<()> {
-    match &token.token {
-        Token::Whitespace(Whitespace::MultiLineComment(_)) => Err(error_at(
-            "ADQL has no /* */ comments, start each line of the comment with --",
-            token.span.start,
-        )),
+    let message = match &token.token {
+        Token::EOF
+        | Token::Number(_, false)
+        | Token::SingleQuotedString(_)
+        | Token::Comma
+        | Token::Period
+        | Token::SemiColon
+        | Token::LParen
+        | Token::RParen
+        | Token::Plus
+        | Token::Minus
+        | Token::Mul
+        | Token::Div
+        | Token::StringConcat
+        | Token::Eq
+        // Both `<>` and `!=`
+        | Token::Neq
+        | Token::Lt
+        | Token::Gt
+        | Token::LtEq
+        | Token::GtEq
+        | Token::Whitespace(Whitespace::Space | Whitespace::Newline | Whitespace::Tab) => {
+            return Ok(());
+        }
+        Token::Word(word) if matches!(word.quote_style, None | Some('"')) => return Ok(()),
+        Token::Whitespace(Whitespace::SingleLineComment { prefix, .. }) if prefix == "--" => {
+            return Ok(());
+        }
+        Token::Whitespace(Whitespace::MultiLineComment(_)) => {
+            "ADQL has no /* */ comments, start each line of the comment with --".to_owned()
+        }
         // sqlparser allows the "L" suffix
-        Token::Number(_, true) => Err(error_at(
-            format!("Invalid number: {token}"),
-            token.span.start,
-        )),
-        _ => Ok(()),
-    }
+        Token::Number(..) => format!("Invalid number: {token}"),
+        Token::Mod => "ADQL has no % operator, use MOD(x, y) instead".to_owned(),
+        Token::Char(ch) => format!("Unexpected character: {ch}"),
+        _ => format!("Unexpected token, it is not in ADQL: {token}"),
+    };
+    Err(error_at(message, token.span.start))
 }
 
 /// Rejects a number followed by a number or a word with nothing in between.

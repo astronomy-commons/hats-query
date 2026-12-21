@@ -318,8 +318,11 @@ pub(crate) fn schema_of(table_name: &str) -> DFResult<String> {
 /// See ADQL 2.1 Section 2.1.5: a regular identifier starts with a Latin letter, has only Latin
 /// letters, digits and underscores, and is not a reserved keyword.
 pub(crate) fn is_regular_identifier(name: &str) -> bool {
-    name.starts_with(is_identifier_start)
-        && name.chars().all(is_identifier_part)
+    name.as_bytes()
+        .first()
+        .copied()
+        .is_some_and(is_identifier_start)
+        && name.bytes().all(is_identifier_part)
         && !is_reserved_keyword(name, AdqlVersion::default())
 }
 

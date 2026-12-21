@@ -474,12 +474,6 @@ impl AdqlParser {
             let op = match self.tokens.peek().token {
                 Token::Mul => BinaryOperator::Multiply,
                 Token::Div => BinaryOperator::Divide,
-                Token::Mod => {
-                    return Err(error_at(
-                        "ADQL has no % operator, use MOD(x, y) instead",
-                        self.tokens.location(),
-                    ));
-                }
                 _ => return Ok(left),
             };
             self.tokens.advance();

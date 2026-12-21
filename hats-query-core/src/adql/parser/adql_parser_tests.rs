@@ -118,13 +118,13 @@ fn identifiers() {
         "SELECT cat.sch.tab.*, tab.* FROM cat.sch.tab",
     ]);
     assert_invalid(&[
-        ("SELECT _a FROM t", "found: _"),
-        ("SELECT ä FROM t", "found: ä"),
-        ("SELECT a$ FROM t", ""),
+        ("SELECT _a FROM t", "Unexpected character: _"),
+        ("SELECT ä FROM t", "Unexpected character: ä"),
+        ("SELECT a$ FROM t", "not in ADQL: $"),
         ("SELECT 1a FROM t", "whitespace"),
         (r#"SELECT "" FROM t"#, "Expected"),
-        ("SELECT `a` FROM t", "Expected"),
-        ("SELECT [a] FROM t", "Expected"),
+        ("SELECT `a` FROM t", "Unexpected character: `"),
+        ("SELECT [a] FROM t", "not in ADQL: ["),
         (r#"SELECT "a FROM t"#, "close delimiter"),
         ("SELECT a.b.c.d.e FROM t", "at most 4 parts"),
         ("SELECT a FROM a.b.c.d", "at most 3 parts"),
@@ -143,15 +143,17 @@ fn literals() {
         ("SELECT 1.2.3 FROM t", "whitespace"),
         ("SELECT 1e FROM t", "whitespace"),
         ("SELECT 10L FROM t", "Invalid number"),
-        ("SELECT 1_000 FROM t", ""),
-        ("SELECT 0x1F FROM t", ""),
+        ("SELECT 1_000 FROM t", "Unexpected character: _"),
+        ("SELECT 0x1F FROM t", "not in ADQL: X'1F'"),
         ("SELECT TOP 10a FROM t", "whitespace"),
         ("SELECT 1FROM t", "whitespace"),
         ("SELECT 'a FROM t", "Unterminated"),
-        ("SELECT N'a' FROM t", ""),
-        ("SELECT x'1F' FROM t", ""),
-        ("SELECT $1 FROM t", ""),
-        ("SELECT ? FROM t", ""),
+        ("SELECT N'a' FROM t", "not in ADQL: N'a'"),
+        ("SELECT x'1F' FROM t", "not in ADQL: X'1F'"),
+        ("SELECT E'a' FROM t", "found: 'a'"),
+        ("SELECT U&'a' FROM t", "not in ADQL: &"),
+        ("SELECT $1 FROM t", "not in ADQL: $1"),
+        ("SELECT ? FROM t", "not in ADQL: ?"),
     ]);
 }
 
@@ -183,6 +185,8 @@ fn whitespace_and_comments() {
     }
     assert_invalid(&[
         ("SELECT a /* comment */ FROM t", "/* */"),
+        ("SELECT a /*! FROM t */ FROM t", "/* */"),
+        ("SELECT a # comment\nFROM t", "not in ADQL: #"),
         ("SELECT a FROM t; SELECT b FROM t", "single query"),
         ("SELECT a FROM t;;", "single query"),
         ("", "SELECT"),

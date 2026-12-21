@@ -70,7 +70,7 @@ fn builder_rejects_repeated_setter() {
     builder.maxrec(1).unwrap();
     assert_eq!(
         builder.maxrec(2).unwrap_err(),
-        TapQueryParamsError::Repeated("MAXREC")
+        TapQueryParamsError::Repeated { name: "MAXREC" }
     );
 }
 
@@ -103,21 +103,21 @@ fn removed_params_ignored() {
 fn missing_lang() {
     assert_eq!(
         parse(&[("QUERY", "SELECT 1")]),
-        Err(TapQueryParamsError::Missing("LANG"))
+        Err(TapQueryParamsError::Missing { name: "LANG" })
     );
 }
 
 #[test]
 fn missing_query() {
     let error = parse(&[("LANG", "ADQL")]).unwrap_err();
-    assert_eq!(error, TapQueryParamsError::Missing("QUERY"));
+    assert_eq!(error, TapQueryParamsError::Missing { name: "QUERY" });
     assert_eq!(error.to_string(), "Parameter QUERY is required");
 }
 
 #[test]
 fn repeated_query() {
     let error = parse_with(&[("query", "SELECT 2")]).unwrap_err();
-    assert_eq!(error, TapQueryParamsError::Repeated("QUERY"));
+    assert_eq!(error, TapQueryParamsError::Repeated { name: "QUERY" });
     assert_eq!(
         error.to_string(),
         "Parameter QUERY is given more than once, but takes a single value"
@@ -128,9 +128,9 @@ fn repeated_query() {
 fn format_and_responseformat_together() {
     assert_eq!(
         parse_with(&[("FORMAT", "votable"), ("RESPONSEFORMAT", "votable")]),
-        Err(TapQueryParamsError::Repeated(
-            "RESPONSEFORMAT (or its synonym FORMAT)"
-        ))
+        Err(TapQueryParamsError::Repeated {
+            name: "RESPONSEFORMAT (or its synonym FORMAT)"
+        })
     );
 }
 
@@ -314,5 +314,10 @@ fn invalid_uploads() {
 #[test]
 fn duplicate_upload_names() {
     let error = parse_with(&[("UPLOAD", "t,param:a"), ("UPLOAD", "T,param:b")]).unwrap_err();
-    assert_eq!(error, TapQueryParamsError::DuplicateUpload("T".to_owned()));
+    assert_eq!(
+        error,
+        TapQueryParamsError::DuplicateUpload {
+            table: "T".to_owned()
+        }
+    );
 }

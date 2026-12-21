@@ -1,9 +1,11 @@
+use crate::store::StoreError;
+use crate::store::error::ReadSnafu;
 use bytes::Bytes;
-use datafusion::common::Result as DFResult;
 use datafusion::execution::object_store::ObjectStoreUrl;
 use datafusion::object_store::path::{Path, PathPart};
 use datafusion::object_store::{ObjectStore, ObjectStoreExt};
 use object_store_opendal::OpendalStore;
+use snafu::ResultExt as _;
 use std::sync::Arc;
 use url::Url;
 
@@ -60,8 +62,10 @@ impl StorePath {
     }
 
     /// Reads the whole object at the location.
-    pub async fn read_bytes(&self) -> DFResult<Bytes> {
-        Ok(self.object_store().get(&self.path).await?.bytes().await?)
+    pub async fn read_bytes(&self) -> Result<Bytes, StoreError> {
+        async { self.object_store().get(&self.path).await?.bytes().await }
+            .await
+            .context(ReadSnafu { url: self.url() })
     }
 }
 

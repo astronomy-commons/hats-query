@@ -8,5 +8,5 @@ mod field;
 mod record_batch;
 
 pub use conversion::write_votable;
-pub(crate) use error::VoConversionError;
+pub use error::{VoConversionError, VoError};
 pub(crate) use field::ArrowFieldVoExt;

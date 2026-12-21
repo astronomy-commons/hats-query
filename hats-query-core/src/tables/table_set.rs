@@ -2,7 +2,9 @@
 
 use crate::adql::schema_of;
 use crate::tables::NamedTable;
-use datafusion::common::Result as DFResult;
+use crate::tap::TapResult;
+use crate::tap::error::UnqualifiedTableSnafu;
+use snafu::OptionExt as _;
 use std::collections::BTreeMap;
 
 /// Tables grouped by DataFusion schema, e.g. "schema.table".
@@ -15,13 +17,12 @@ impl TableSet {
     /// Groups the tables by schema, keeping the order of the tables within each schema.
     ///
     /// Returns an error if a table name has no schema part.
-    pub fn new(tables: impl IntoIterator<Item = NamedTable>) -> DFResult<Self> {
+    pub fn new(tables: impl IntoIterator<Item = NamedTable>) -> TapResult<Self> {
         let mut schemas = BTreeMap::new();
         for table in tables {
-            schemas
-                .entry(schema_of(table.name())?)
-                .or_insert_with(Vec::new)
-                .push(table);
+            let schema =
+                schema_of(table.name()).context(UnqualifiedTableSnafu { name: table.name() })?;
+            schemas.entry(schema).or_insert_with(Vec::new).push(table);
         }
         Ok(Self { schemas })
     }

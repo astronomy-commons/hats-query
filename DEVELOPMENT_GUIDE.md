@@ -81,6 +81,40 @@ docs/                       Sphinx documentation sources
 ```
 
 
+## Errors
+
+Rust errors use [snafu](https://docs.rs/snafu), see its guide for context selectors.
+
+- **A module, an error:** each module has its own snafu enum, e.g. `HatsError` in `hats/error.rs`, with a
+  `HatsResult`-like alias if it is used a lot. Names are prefixed, never a bare `Error` or `Result` shadowing
+  the prelude.
+- **Variants say what failed,** with typed fields, e.g. `LoadTable { name, source }`, and record where:
+  `#[snafu(implicit)] location: snafu::Location`. Errors of the request rather than the code, like
+  `TapQueryParamsError`, have no location.
+- **No `map_err`** to wrap errors: use `.context(LoadTableSnafu { name })`, `ensure!`, and `OptionExt::context`.
+  `#[snafu(transparent)]` is for wrapping an error with nothing to add, e.g. another module's.
+- **`Display` is the own message only,** never the source's. Show the whole chain with `CoreError::report`, or
+  `CoreErrorReport::new` for errors wrapping `CoreError`.
+- **Keep errors small** for `clippy::result_large_err`: box large sources with
+  `#[snafu(source(from(T, Box::new)))]`, keep URLs as `String`.
+- **Category:** each error has `kind() -> CoreErrorKind`, telling what went wrong: invalid input, invalid data,
+  not found, etc. The server picks the HTTP status and the Python bindings the exception class from it.
+
+Crate errors:
+
+- **`hats-query-core`:** the public API returns `CoreResult`. `CoreError` wraps the module errors transparently,
+  and DataFusion errors as `CoreError::DataFusion`, with their contexts as `CoreError::Context`. A new module error
+  needs a `CoreError` variant, with its `kind`, `Display`, `source` and `From`, and a
+  `From<ModuleError> for DataFusionError` through `CoreError`.
+- **DataFusion boundary:** implementations of DataFusion traits return `DataFusionError`, our errors travel through
+  DataFusion as `DataFusionError::External` and come back as themselves with `CoreError::from`. Don't build
+  `DataFusionError` for our own failures.
+- **`hats-query-python`:** `PythonError` wraps `CoreError` and the bindings' own errors, and converts to the
+  closest Python exception with the report as the message.
+- **`hats-query`:** handlers return `ApiError`, a 400 with the report for invalid requests, or a 500 logged with
+  the locations, whose details are shown in developer mode only. Startup errors use `anyhow`.
+
+
 ## Testing Conventions
 
 - **File naming:** `hats-query-python/tests/<SUBDIR>/test_<name>.py`, mirroring the `python/hats_query/` layout.

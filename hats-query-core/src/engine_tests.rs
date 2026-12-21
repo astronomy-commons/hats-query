@@ -83,3 +83,26 @@ async fn listed_column_names_are_queryable() {
 
     query(&engine, r#"SELECT "size" FROM TAP_SCHEMA.columns"#).await;
 }
+
+#[tokio::test]
+async fn unknown_table_is_invalid_input() {
+    let engine = engine(&[("a.x", "small_sky")]);
+    let Err(error) = engine.query("SELECT * FROM a.missing").await else {
+        panic!("expected an error");
+    };
+    assert_eq!(error.kind(), CoreErrorKind::InvalidInput, "{error:?}");
+}
+
+#[tokio::test]
+async fn missing_catalog_reports_table() {
+    let engine = engine(&[("a.x", "does_not_exist")]);
+    let Err(error) = engine.query("SELECT 1").await else {
+        panic!("expected an error");
+    };
+    assert_eq!(error.kind(), CoreErrorKind::InvalidData, "{error:?}");
+    let report = error.report().to_string();
+    assert!(
+        report.starts_with("Cannot load table 'a.x': Path "),
+        "{report}"
+    );
+}

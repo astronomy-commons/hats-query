@@ -1,5 +1,5 @@
 mod engine;
-mod exceptions;
+mod error;
 mod output;
 mod parquet;
 mod sums;

@@ -94,3 +94,72 @@ async fn implemented_functions_are_planned() {
         }
     }
 }
+
+/// Mathematical functions of ADQL 2.1 Section 2.3 return doubles, whatever the numeric types of
+/// their arguments are. They are executed, since DataFusion checks some types only then.
+#[tokio::test]
+async fn mathematical_functions_return_doubles() {
+    use crate::adql::test_utils::options;
+    use crate::adql::{AdqlContext, AdqlVersion};
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::error::DataFusionError;
+
+    let ctx = SessionContext::new();
+    register_adql(&ctx);
+    ctx.sql("CREATE TABLE t (i SMALLINT, j INTEGER, k BIGINT, r REAL)")
+        .await
+        .unwrap();
+    ctx.sql("INSERT INTO t VALUES (1, 1, 1, 1)")
+        .await
+        .unwrap()
+        .collect()
+        .await
+        .unwrap();
+    let calls = [
+        "ABS({})",
+        "ACOS({})",
+        "ASIN({})",
+        "ATAN({})",
+        "ATAN2({}, {})",
+        "CEILING({})",
+        "COS({})",
+        "COT({})",
+        "DEGREES({})",
+        "EXP({})",
+        "FLOOR({})",
+        "LOG({})",
+        "LOG10({})",
+        "MOD({}, {})",
+        "POWER({}, {})",
+        "RADIANS({})",
+        "ROUND({})",
+        "ROUND({}, 1)",
+        "SIN({})",
+        "SQRT({})",
+        "TAN({})",
+        "TRUNCATE({})",
+        "TRUNCATE({}, 1)",
+    ];
+    let arguments = ["i", "j", "k", "r", "1", "1.5"];
+    let queries = calls
+        .iter()
+        .flat_map(|call| arguments.map(|argument| call.replace("{}", argument)))
+        .chain(["PI()", "RAND()", "RAND(1)"].map(str::to_owned))
+        .map(|call| format!("SELECT {call} FROM t"));
+    let mut wrong = vec![];
+    for query in queries {
+        let result = async {
+            let batches = ctx
+                .adql(&query, options(AdqlVersion::V2_1))
+                .await?
+                .collect()
+                .await?;
+            Ok::<_, DataFusionError>(batches[0].column(0).data_type().clone())
+        }
+        .await;
+        if !matches!(result, Ok(DataType::Float64)) {
+            wrong.push(format!("{query}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

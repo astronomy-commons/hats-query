@@ -1,11 +1,13 @@
 //! Unit tests of [`crate::adql::lower`].
 
 use super::*;
+use crate::adql::AdqlFeatures;
 use crate::adql::parser::parse_adql;
 use crate::adql::{AdqlLimits, AdqlOptions, AdqlVersion};
 
 const OPTIONS: AdqlOptions = AdqlOptions {
     version: AdqlVersion::V2_1,
+    features: AdqlFeatures::ALL,
     function_prefixes: &[],
     limits: AdqlLimits {
         max_nesting: 51,

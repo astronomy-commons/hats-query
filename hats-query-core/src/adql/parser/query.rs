@@ -5,6 +5,7 @@ use super::adql_parser::{
 };
 use super::expression::ExpressionKind;
 use super::table::table_alias;
+use crate::adql::features::AdqlFeature;
 use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
@@ -50,7 +51,7 @@ const SELECT_KEYWORDS: &[ReservedKeyword] = &[keyword!(SELECT), keyword!(WITH)];
 impl AdqlParser {
     /// `<query_specification>`
     pub(super) fn parse_query_specification(&mut self) -> Result<Query> {
-        let with = if self.consume_keyword_since(AdqlVersion::V2_1, keyword!(WITH))? {
+        let with = if self.consume_feature(AdqlFeature::With, keyword!(WITH))? {
             // RECURSIVE is not reserved, so it may also be a name
             if unquoted_word(&self.tokens.peek().token)
                 .is_some_and(|word| word.eq_ignore_ascii_case("RECURSIVE"))
@@ -134,9 +135,9 @@ impl AdqlParser {
         self.chain(
             first,
             |parser| {
-                let op = if parser.consume_set_operator(keyword!(UNION))? {
+                let op = if parser.consume_feature(AdqlFeature::Union, keyword!(UNION))? {
                     SetOperator::Union
-                } else if parser.consume_set_operator(keyword!(EXCEPT))? {
+                } else if parser.consume_feature(AdqlFeature::Except, keyword!(EXCEPT))? {
                     SetOperator::Except
                 } else {
                     return Ok(None);
@@ -161,7 +162,7 @@ impl AdqlParser {
             left,
             |parser| {
                 Ok(parser
-                    .consume_set_operator(keyword!(INTERSECT))?
+                    .consume_feature(AdqlFeature::Intersect, keyword!(INTERSECT))?
                     .then(|| parser.parse_set_quantifier()))
             },
             Self::parse_query_set_primary,
@@ -174,11 +175,6 @@ impl AdqlParser {
                 ))
             },
         )
-    }
-
-    /// Consumes the next token if it is the given set operator, returns whether it is.
-    fn consume_set_operator(&mut self, keyword: ReservedKeyword) -> Result<bool> {
-        self.consume_keyword_since(AdqlVersion::V2_1, keyword)
     }
 
     /// `[ ALL ]` after a set operator
@@ -352,7 +348,7 @@ impl AdqlParser {
 
     /// `[ <offset_clause> ]`
     fn parse_optional_offset(&mut self) -> Result<Option<Offset>> {
-        if !self.consume_keyword_since(AdqlVersion::V2_1, keyword!(OFFSET))? {
+        if !self.consume_feature(AdqlFeature::Offset, keyword!(OFFSET))? {
             return Ok(None);
         }
         Ok(Some(Offset {

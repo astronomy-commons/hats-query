@@ -1,6 +1,7 @@
 //! Options of ADQL parsing.
 
 use super::dialect::{is_identifier_part, is_identifier_start};
+use super::features::AdqlFeatures;
 use super::version::AdqlVersion;
 
 /// What is allowed in ADQL queries.
@@ -9,6 +10,8 @@ use super::version::AdqlVersion;
 #[derive(Debug, Clone, Copy)]
 pub struct AdqlOptions {
     pub version: AdqlVersion,
+    /// Optional features, which the service supports.
+    pub features: AdqlFeatures,
     /// Prefixes of user defined functions, if it is empty, there are no such functions.
     ///
     /// By the standard their names SHOULD have a prefix, so a function which is neither defined by

@@ -319,3 +319,55 @@ fn long_whitespace() {
     let query = format!("SELECT {}1{} FROM t", open.repeat(N), ")".repeat(N));
     parse_adql(&query, options(AdqlVersion::V2_1)).unwrap();
 }
+
+/// A query with an optional feature is valid only if the feature is supported.
+#[test]
+fn optional_features() {
+    use crate::adql::features::{AdqlFeature as F, AdqlFeatures};
+
+    for &feature in F::ALL {
+        let query = match feature {
+            F::Area => "SELECT AREA(c) FROM t",
+            F::Box => "SELECT BOX(1, 2, 3, 4) FROM t",
+            F::Centroid => "SELECT CENTROID(c) FROM t",
+            F::Circle => "SELECT CIRCLE(1, 2, 3) FROM t",
+            F::Contains => "SELECT a FROM t WHERE CONTAINS(p, c) = 1",
+            F::Coord1 => "SELECT COORD1(p) FROM t",
+            F::Coord2 => "SELECT COORD2(p) FROM t",
+            F::Coordsys => "SELECT COORDSYS(p) FROM t",
+            F::Distance => "SELECT DISTANCE(p, q) FROM t",
+            F::Intersects => "SELECT a FROM t WHERE INTERSECTS(c, d) = 1",
+            F::Point => "SELECT POINT(1, 2) FROM t",
+            F::Polygon => "SELECT POLYGON(1, 2, 3, 4, 5, 6) FROM t",
+            F::Region => "SELECT REGION('CIRCLE 1 2 3') FROM t",
+            F::Lower => "SELECT LOWER(a) FROM t",
+            F::Upper => "SELECT UPPER(a) FROM t",
+            F::Ilike => "SELECT a FROM t WHERE a ILIKE 'x'",
+            F::With => "WITH q AS (SELECT a FROM t) SELECT a FROM q",
+            F::Union => "SELECT a FROM t UNION SELECT a FROM u",
+            F::Except => "SELECT a FROM t EXCEPT SELECT a FROM u",
+            F::Intersect => "SELECT a FROM t INTERSECT SELECT a FROM u",
+            F::Cast => "SELECT CAST(a AS INTEGER) FROM t",
+            F::Coalesce => "SELECT COALESCE(a, 1) FROM t",
+            F::InUnit => "SELECT IN_UNIT(a, 'deg') FROM t",
+            F::Offset => "SELECT a FROM t OFFSET 1",
+        };
+        let with_features = |features| AdqlOptions {
+            features,
+            ..options(AdqlVersion::V2_1)
+        };
+        let supported = AdqlFeatures::of(&[feature]);
+        assert!(
+            parse_adql(query, with_features(supported)).is_ok(),
+            "{query}"
+        );
+        let all_others = AdqlFeatures::ALL.without(feature);
+        let err = parse_adql(query, with_features(all_others))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("{} is an optional feature", feature.name())),
+            "{query}: {err}"
+        );
+    }
+}

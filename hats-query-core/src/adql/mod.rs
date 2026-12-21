@@ -3,6 +3,7 @@
 mod common;
 mod context;
 mod dialect;
+mod features;
 mod functions;
 mod identifier;
 mod keywords;
@@ -16,6 +17,7 @@ mod version;
 
 use common::ADQL_UDF_PREFIX;
 pub use context::AdqlContext;
+pub use features::{AdqlFeature, AdqlFeatures};
 pub(crate) use identifier::{
     delimit_if_needed, fold_regular_identifier, is_regular_identifier, schema_of,
 };

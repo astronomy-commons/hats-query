@@ -1,6 +1,7 @@
 //! Search conditions and value expressions.
 
 use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at, is_unsigned_decimal};
+use crate::adql::features::AdqlFeature;
 use crate::adql::keywords::keyword;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{BinaryOperator, Expr, UnaryOperator, Value, ValueWithSpan};
@@ -330,7 +331,7 @@ impl AdqlParser {
                     pattern,
                     escape_char: None,
                 }
-            } else if self.consume_keyword_since(AdqlVersion::V2_1, keyword!(ILIKE))? {
+            } else if self.consume_feature(AdqlFeature::Ilike, keyword!(ILIKE))? {
                 let (expr, pattern) = self.parse_like_operands(left)?;
                 Expr::ILike {
                     negated,

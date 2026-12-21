@@ -6,6 +6,7 @@
 
 use super::adql_parser::{AdqlParser, Result, error_at, unquoted_word};
 use super::expression::{Expression, ExpressionKind};
+use crate::adql::features::AdqlFeature;
 use crate::adql::functions::StandardFunction;
 use crate::adql::keywords::{is_reserved_keyword, keyword};
 use crate::adql::version::AdqlVersion;
@@ -302,6 +303,9 @@ impl AdqlParser {
     ) -> Result<Option<StandardFunction>> {
         if let Some(standard) = StandardFunction::find(function) {
             self.require(standard.since(), function, location)?;
+            if let Some(feature) = standard.feature() {
+                self.require_feature(feature, location)?;
+            }
             return Ok(Some(standard));
         }
         if is_reserved_keyword(function, self.version) {
@@ -369,7 +373,7 @@ impl AdqlParser {
 
     /// `<cast_specification>` after CAST, which is at the given `location`
     fn parse_cast(&mut self, location: Location) -> Result<Expression> {
-        self.require(AdqlVersion::V2_1, "CAST", location)?;
+        self.require_feature(AdqlFeature::Cast, location)?;
         let expr = self.parenthesized(|parser| {
             let value = parser.parse_value_expression()?;
             parser.tokens.expect_keyword(keyword!(AS))?;

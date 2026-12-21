@@ -1,6 +1,8 @@
 //! The query engine over the mounted HATS catalogs.
 
-use crate::adql::{AdqlContext as _, AdqlLimits, AdqlOptions, AdqlVersion, register_adql};
+use crate::adql::{
+    AdqlContext as _, AdqlFeatures, AdqlLimits, AdqlOptions, AdqlVersion, register_adql,
+};
 use crate::configuration::{MountConfig, TapTableConfig};
 use crate::hats::HatsTableProvider;
 use crate::store::{Location, Storage};
@@ -19,6 +21,7 @@ use tokio::sync::OnceCell;
 /// What is allowed in ADQL queries, the same as before the options existed.
 const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
     version: AdqlVersion::V2_1,
+    features: AdqlFeatures::ALL,
     function_prefixes: &[],
     limits: AdqlLimits {
         // The default recursion limit of DataFusion's SQL parser

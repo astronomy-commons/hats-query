@@ -4,6 +4,7 @@
 //! implementations, both match on [`StandardFunction`], so a new function can't be missed by any of
 //! them. COUNT, the other set functions and CAST have their own syntax and are not here.
 
+use super::features::AdqlFeature;
 use super::keywords::reserved_since;
 use super::version::AdqlVersion;
 
@@ -92,11 +93,68 @@ standard_functions! {
     Upper => "UPPER" since V2_1,
 }
 
-// Names of the functions are reserved, so they can't be names of anything else.
+impl StandardFunction {
+    /// The optional feature of the function, `None` if every service has it.
+    pub(super) const fn feature(self) -> Option<AdqlFeature> {
+        use AdqlFeature as A;
+        use StandardFunction as F;
+
+        Some(match self {
+            F::Abs
+            | F::Acos
+            | F::Asin
+            | F::Atan
+            | F::Atan2
+            | F::Ceiling
+            | F::Cos
+            | F::Cot
+            | F::Degrees
+            | F::Exp
+            | F::Floor
+            | F::Log
+            | F::Log10
+            | F::Mod
+            | F::Pi
+            | F::Power
+            | F::Radians
+            | F::Rand
+            | F::Round
+            | F::Sin
+            | F::Sqrt
+            | F::Tan
+            | F::Truncate => return None,
+            F::Area => A::Area,
+            F::Box => A::Box,
+            F::Centroid => A::Centroid,
+            F::Circle => A::Circle,
+            F::Contains => A::Contains,
+            F::Coord1 => A::Coord1,
+            F::Coord2 => A::Coord2,
+            F::Coordsys => A::Coordsys,
+            F::Distance => A::Distance,
+            F::Intersects => A::Intersects,
+            F::Point => A::Point,
+            F::Polygon => A::Polygon,
+            F::Region => A::Region,
+            F::Coalesce => A::Coalesce,
+            F::InUnit => A::InUnit,
+            F::Lower => A::Lower,
+            F::Upper => A::Upper,
+        })
+    }
+}
+
+// Names of the functions are reserved, so they can't be names of anything else, and a function of
+// an optional feature has the name and the version of the feature.
 const _: () = {
     let mut i = 0;
     while i < StandardFunction::ALL.len() {
-        assert!(reserved_since(StandardFunction::ALL[i].name()).is_some());
+        let function = StandardFunction::ALL[i];
+        assert!(reserved_since(function.name()).is_some());
+        if let Some(feature) = function.feature() {
+            assert!(function.name().eq_ignore_ascii_case(feature.name()));
+            assert!(function.since() as u8 == feature.since() as u8);
+        }
         i += 1;
     }
 };

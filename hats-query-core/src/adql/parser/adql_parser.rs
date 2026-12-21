@@ -1,6 +1,7 @@
 //! The parser and the helpers shared by all parts of the grammar.
 
 use super::tokens::Tokens;
+use crate::adql::features::{AdqlFeature, AdqlFeatures};
 use crate::adql::keywords::is_reserved_keyword;
 use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::options::{AdqlOptions, FunctionPrefix};
@@ -22,6 +23,7 @@ pub(in crate::adql) fn parse_adql(query: &str, options: AdqlOptions) -> Result<Q
     let mut parser = AdqlParser {
         tokens: Tokens::new(query, options.version)?,
         version: options.version,
+        features: options.features,
         function_prefixes: options.function_prefixes,
         max_operations: options.limits.max_operations,
         remaining_depth: options.limits.max_nesting,
@@ -69,6 +71,7 @@ impl UnsignedDecimal {
 pub(super) struct AdqlParser {
     pub(super) tokens: Tokens,
     pub(super) version: AdqlVersion,
+    features: AdqlFeatures,
     /// Prefixes of user defined functions
     pub(super) function_prefixes: &'static [FunctionPrefix],
     /// See [`AdqlLimits::max_operations`](crate::adql::AdqlLimits::max_operations)
@@ -103,21 +106,35 @@ impl AdqlParser {
         Err(error_at(message, location))
     }
 
-    /// Consumes the next token if it is the given keyword, returns whether it is.
+    /// Returns an error if the optional feature, which starts at the given `location`, is not in
+    /// the version of the query, or the service doesn't support it.
+    pub(super) fn require_feature(&self, feature: AdqlFeature, location: Location) -> Result<()> {
+        self.require(feature.since(), feature.name(), location)?;
+        if self.features.contains(feature) {
+            return Ok(());
+        }
+        let message = format!(
+            "{} is an optional feature of ADQL, which is not supported",
+            feature.name()
+        );
+        Err(error_at(message, location))
+    }
+
+    /// Consumes the next token if it is the keyword of the optional feature, returns whether it is.
     ///
-    /// Returns an error if the keyword requires a later version of ADQL than the query is written
-    /// in, either because it is reserved or allowed there since that version. Must be used only
-    /// where nothing else is valid, since the word may be a name in earlier versions.
-    pub(super) fn consume_keyword_since(
+    /// Returns an error if the feature is not allowed, see [`Self::require_feature`], or the
+    /// keyword is not reserved in the version of the query. Must be used only where nothing else is
+    /// valid, since the word may be a name in earlier versions.
+    pub(super) fn consume_feature(
         &mut self,
-        version: AdqlVersion,
+        feature: AdqlFeature,
         keyword: ReservedKeyword,
     ) -> Result<bool> {
         let location = self.tokens.location();
         let consumed = self.tokens.consume_word_of(keyword);
         if consumed {
-            let since = version.max(keyword.since);
-            self.require(since, &format!("{:?}", keyword.keyword), location)?;
+            self.require(keyword.since, feature.name(), location)?;
+            self.require_feature(feature, location)?;
         }
         Ok(consumed)
     }

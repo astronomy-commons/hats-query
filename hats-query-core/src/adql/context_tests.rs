@@ -1,6 +1,7 @@
 //! Unit tests of [`crate::adql::context`].
 
 use super::*;
+use crate::adql::AdqlFeatures;
 use crate::adql::{AdqlLimits, AdqlVersion, FunctionPrefix, register_adql};
 use datafusion::arrow::array::{AsArray, Float64Array, Int64Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::Int64Type;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 
 const OPTIONS: AdqlOptions = AdqlOptions {
     version: AdqlVersion::V2_1,
+    features: AdqlFeatures::ALL,
     function_prefixes: &[],
     limits: AdqlLimits {
         // The default recursion limit of DataFusion's SQL parser
@@ -296,6 +298,7 @@ async fn version() {
             query,
             AdqlOptions {
                 version: AdqlVersion::V2_0,
+                features: AdqlFeatures::ALL,
                 ..OPTIONS
             }
         )

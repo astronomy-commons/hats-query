@@ -1,6 +1,7 @@
 //! Helpers for tests of the parser.
 
 use super::adql_parser::{Result, parse_adql};
+use crate::adql::features::AdqlFeatures;
 use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
 
@@ -19,6 +20,7 @@ const FUNCTION_PREFIXES: &[FunctionPrefix] = &[
 pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
     AdqlOptions {
         version,
+        features: AdqlFeatures::ALL,
         function_prefixes: FUNCTION_PREFIXES,
         limits: LIMITS,
     }

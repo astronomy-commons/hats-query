@@ -11,7 +11,7 @@ use datafusion::prelude::*;
 use futures_util::StreamExt as _;
 use futures_util::future;
 use hats_query_core::adql::{
-    AdqlContext as _, AdqlLimits, AdqlOptions, AdqlVersion, register_adql,
+    AdqlContext as _, AdqlFeatures, AdqlLimits, AdqlOptions, AdqlVersion, register_adql,
 };
 use pyo3::prelude::*;
 use pyo3_async_runtimes::tokio::future_into_py;
@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, OnceCell};
 /// What is allowed in ADQL queries, the same as before the options existed.
 const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
     version: AdqlVersion::V2_1,
+    features: AdqlFeatures::ALL,
     function_prefixes: &[],
     limits: AdqlLimits {
         // The default recursion limit of DataFusion's SQL parser

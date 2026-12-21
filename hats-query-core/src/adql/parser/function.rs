@@ -391,11 +391,11 @@ impl AdqlParser {
     fn parse_cast_target(&mut self) -> Result<DataType> {
         const EXPECTED: &str = "one of CHAR, VARCHAR, SMALLINT, INTEGER, BIGINT, REAL, \
                                 DOUBLE PRECISION, TIMESTAMP, POINT, CIRCLE, POLYGON";
-        let token = self.tokens.peek().clone();
-        let Some(word) = unquoted_word(&token.token) else {
+        let next = self.tokens.peek();
+        let span = next.span;
+        let Some(target) = unquoted_word(&next.token).map(str::to_ascii_uppercase) else {
             return self.tokens.unexpected(EXPECTED);
         };
-        let target = word.to_ascii_uppercase();
         let simple = match target.as_str() {
             "CHAR" => {
                 self.tokens.advance();
@@ -416,10 +416,9 @@ impl AdqlParser {
             "REAL" => DataType::Real,
             "TIMESTAMP" => DataType::Timestamp(None, TimezoneInfo::None),
             // sqlparser has no types for spherical geometries
-            "POINT" | "CIRCLE" | "POLYGON" => DataType::Custom(
-                ObjectName::from(Ident::with_span(token.span, target)),
-                vec![],
-            ),
+            "POINT" | "CIRCLE" | "POLYGON" => {
+                DataType::Custom(ObjectName::from(Ident::with_span(span, target)), vec![])
+            }
             _ => return self.tokens.unexpected(EXPECTED),
         };
         self.tokens.advance();

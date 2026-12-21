@@ -73,3 +73,15 @@ fn regular_identifiers() {
         assert!(!is_regular_identifier(name), "{name}");
     }
 }
+
+#[test]
+fn folded() {
+    for name in ["a", "a_1", "ä", "a-Ä", "", "\"a\""] {
+        assert!(is_folded(name), "{name}");
+        assert_eq!(fold_regular_identifier(name), name);
+    }
+    for name in ["A", "a_B", "Ab"] {
+        assert!(!is_folded(name), "{name}");
+        assert_ne!(fold_regular_identifier(name), name);
+    }
+}

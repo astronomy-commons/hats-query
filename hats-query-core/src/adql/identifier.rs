@@ -1,8 +1,7 @@
 //! ADQL identifiers.
 
 use crate::adql::dialect::{is_identifier_part, is_identifier_start};
-use crate::adql::keywords::is_reserved_keyword;
-use crate::adql::version::AdqlVersion;
+use crate::adql::keywords::reserved_since;
 use datafusion::common::{DataFusionError, Result as DFResult, TableReference};
 use std::borrow::Cow;
 
@@ -12,7 +11,7 @@ use std::borrow::Cow;
 /// quotes, see ADQL 2.1 Sections 2.1.5 and 2.1.6. Regular identifiers are case-insensitive, so
 /// names which are not the same after [`fold_regular_identifier`] are delimited too.
 pub(crate) fn delimit_if_needed(name: &str) -> Cow<'_, str> {
-    if is_regular_identifier(name) && fold_regular_identifier(name) == name {
+    if is_regular_identifier(name) && is_folded(name) {
         Cow::Borrowed(name)
     } else {
         Cow::Owned(format!("\"{}\"", name.replace('"', "\"\"")))
@@ -25,6 +24,11 @@ pub(crate) fn delimit_if_needed(name: &str) -> Cow<'_, str> {
 /// are planned, see [`AdqlContext`](crate::adql::AdqlContext).
 pub(crate) fn fold_regular_identifier(name: &str) -> String {
     name.to_ascii_lowercase()
+}
+
+/// Whether [`fold_regular_identifier`] returns the name as it is.
+fn is_folded(name: &str) -> bool {
+    !name.bytes().any(|byte| byte.is_ascii_uppercase())
 }
 
 /// Returns the schema part of a "schema.table" name, keeping its case and unquoting it.
@@ -52,9 +56,7 @@ pub(crate) fn is_regular_identifier(name: &str) -> bool {
         .copied()
         .is_some_and(is_identifier_start)
         && name.bytes().all(is_identifier_part)
-        && !AdqlVersion::ALL
-            .iter()
-            .any(|&version| is_reserved_keyword(name, version))
+        && reserved_since(name).is_none()
 }
 
 #[cfg(test)]

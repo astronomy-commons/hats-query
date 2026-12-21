@@ -1,8 +1,8 @@
 //! ADQL identifiers.
 
-use super::dialect::{is_identifier_part, is_identifier_start};
-use super::keywords::is_reserved_keyword;
-use super::version::AdqlVersion;
+use crate::adql::dialect::{is_identifier_part, is_identifier_start};
+use crate::adql::keywords::is_reserved_keyword;
+use crate::adql::version::AdqlVersion;
 use datafusion::common::{DataFusionError, Result as DFResult, TableReference};
 use std::borrow::Cow;
 
@@ -22,7 +22,7 @@ pub(crate) fn delimit_if_needed(name: &str) -> Cow<'_, str> {
 /// The name DataFusion looks for when a regular identifier is in a query.
 ///
 /// Regular identifiers are case-insensitive, DataFusion folds them to lower case when ADQL queries
-/// are planned, see [`AdqlContext`](super::AdqlContext).
+/// are planned, see [`AdqlContext`](crate::adql::AdqlContext).
 pub(crate) fn fold_regular_identifier(name: &str) -> String {
     name.to_ascii_lowercase()
 }

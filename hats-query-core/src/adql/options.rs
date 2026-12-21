@@ -1,8 +1,8 @@
 //! Options of ADQL parsing.
 
-use super::dialect::{is_identifier_part, is_identifier_start};
-use super::features::AdqlFeatures;
-use super::version::AdqlVersion;
+use crate::adql::dialect::{is_identifier_part, is_identifier_start};
+use crate::adql::features::AdqlFeatures;
+use crate::adql::version::AdqlVersion;
 
 /// What is allowed in ADQL queries.
 ///

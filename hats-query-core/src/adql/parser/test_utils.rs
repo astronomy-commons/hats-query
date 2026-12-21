@@ -1,8 +1,8 @@
 //! Helpers for tests of the parser.
 
-use super::adql_parser::{Result, parse_adql};
 use crate::adql::features::AdqlFeatures;
 use crate::adql::options::{AdqlLimits, AdqlOptions, FunctionPrefix};
+use crate::adql::parser::adql_parser::{Result, parse_adql};
 use crate::adql::version::AdqlVersion;
 
 pub(super) const LIMITS: AdqlLimits = AdqlLimits {

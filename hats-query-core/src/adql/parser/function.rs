@@ -4,11 +4,11 @@
 //! is user defined and must have one of the prefixes given in the options, which tell who created
 //! the function, see ADQL 2.1 Section 4.3.1. Its arguments are checked when the query is planned.
 
-use super::adql_parser::{AdqlParser, Result, error_at, unquoted_word};
-use super::expression::{Expression, ExpressionKind};
 use crate::adql::features::AdqlFeature;
 use crate::adql::functions::StandardFunction;
 use crate::adql::keywords::{is_reserved_keyword, keyword};
+use crate::adql::parser::adql_parser::{AdqlParser, Result, error_at, unquoted_word};
+use crate::adql::parser::expression::{Expression, ExpressionKind};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{
     CastKind, CharacterLength, DataType, DuplicateTreatment, Expr, Function, FunctionArg,

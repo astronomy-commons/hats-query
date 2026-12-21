@@ -3,7 +3,7 @@
 //! The parser returns the syntax tree as SQL means it, these are the places where DataFusion
 //! doesn't follow SQL.
 
-use super::parser::error_at;
+use crate::adql::parser::error_at;
 use datafusion::sql::sqlparser::ast::{
     CastKind, DataType, Expr, GroupByExpr, LimitClause, OrderByKind, Query, SetExpr, UnaryOperator,
     Value, ValueWithSpan, VisitMut, VisitorMut,

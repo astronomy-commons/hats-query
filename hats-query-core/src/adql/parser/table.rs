@@ -1,8 +1,8 @@
 //! The FROM clause: tables, derived tables and joins.
 
-use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
-use super::query::{SetOperand, select_all};
 use crate::adql::keywords::{ReservedKeyword, keyword};
+use crate::adql::parser::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result};
+use crate::adql::parser::query::{SetOperand, select_all};
 use datafusion::sql::sqlparser::ast::{
     Ident, Join, JoinConstraint, JoinOperator, ObjectName, Query, TableAlias, TableFactor,
     TableWithJoins,

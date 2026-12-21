@@ -1,8 +1,8 @@
 //! Planning of ADQL queries with DataFusion.
 
-use super::lower::lower;
-use super::options::AdqlOptions;
-use super::parser::parse_adql;
+use crate::adql::lower::lower;
+use crate::adql::options::AdqlOptions;
+use crate::adql::parser::parse_adql;
 use datafusion::common::Result as DFResult;
 use datafusion::execution::SessionState;
 use datafusion::logical_expr::LogicalPlan;

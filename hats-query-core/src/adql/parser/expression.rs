@@ -1,8 +1,10 @@
 //! Search conditions and value expressions.
 
-use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at, is_unsigned_decimal};
 use crate::adql::features::AdqlFeature;
 use crate::adql::keywords::keyword;
+use crate::adql::parser::adql_parser::{
+    AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at, is_unsigned_decimal,
+};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{BinaryOperator, Expr, UnaryOperator, Value, ValueWithSpan};
 use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token};

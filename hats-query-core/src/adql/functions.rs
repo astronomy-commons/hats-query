@@ -1,12 +1,12 @@
 //! Functions defined by the ADQL standard, which are called as usual functions.
 //!
-//! The parser checks their arguments and [`register_adql`](super::register_adql) registers their
+//! The parser checks their arguments and [`register_adql`](crate::adql::register_adql) registers their
 //! implementations, both match on [`StandardFunction`], so a new function can't be missed by any of
 //! them. COUNT, the other set functions and CAST have their own syntax and are not here.
 
-use super::features::AdqlFeature;
-use super::keywords::reserved_since;
-use super::version::AdqlVersion;
+use crate::adql::features::AdqlFeature;
+use crate::adql::keywords::reserved_since;
+use crate::adql::version::AdqlVersion;
 
 /// Defines [`StandardFunction`], so its name, version and the list of all functions can't diverge.
 macro_rules! standard_functions {

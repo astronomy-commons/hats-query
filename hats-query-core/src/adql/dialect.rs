@@ -4,7 +4,7 @@ use datafusion::sql::sqlparser::dialect::Dialect;
 
 /// Lexical rules of ADQL for the sqlparser tokenizer.
 ///
-/// It only defines how a query is split to tokens, the grammar is in [`super::parser`]. Every
+/// It only defines how a query is split to tokens, the grammar is in [`crate::adql::parser`]. Every
 /// method the tokenizer calls is overridden, so a change of a default in sqlparser can't change
 /// ADQL. Tokens which are not in ADQL are rejected by the parser.
 #[derive(Debug, Default)]

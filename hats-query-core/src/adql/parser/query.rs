@@ -1,12 +1,12 @@
 //! Queries, set operations and clauses of SELECT.
 
-use super::adql_parser::{
-    AdqlParser, MAX_TABLE_NAME_PARTS, Result, UnsignedDecimal, unquoted_word,
-};
-use super::expression::ExpressionKind;
-use super::table::table_alias;
 use crate::adql::features::AdqlFeature;
 use crate::adql::keywords::{ReservedKeyword, keyword};
+use crate::adql::parser::adql_parser::{
+    AdqlParser, MAX_TABLE_NAME_PARTS, Result, UnsignedDecimal, unquoted_word,
+};
+use crate::adql::parser::expression::ExpressionKind;
+use crate::adql::parser::table::table_alias;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::sql::sqlparser::ast::{

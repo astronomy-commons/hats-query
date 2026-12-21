@@ -1,9 +1,9 @@
 //! Implementations of ADQL functions in DataFusion.
 
-use super::functions::StandardFunction;
-use super::identifier::fold_regular_identifier;
-use super::math;
-use super::renamed::Renamed;
+use crate::adql::functions::StandardFunction;
+use crate::adql::identifier::fold_regular_identifier;
+use crate::adql::math;
+use crate::adql::renamed::Renamed;
 use datafusion::functions::math as datafusion_math;
 use datafusion::logical_expr::ScalarUDF;
 use datafusion::prelude::*;

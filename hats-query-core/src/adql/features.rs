@@ -3,7 +3,7 @@
 //! A service declares the features it supports in its capabilities, and the parser rejects queries
 //! with other ones.
 
-use super::version::AdqlVersion;
+use crate::adql::version::AdqlVersion;
 
 /// Defines [`AdqlFeature`], so its names, types and the list of all features can't diverge.
 macro_rules! adql_features {

@@ -3,8 +3,8 @@
 //! DataFusion also implements a lot of mathematical functions, we declare them them with
 //! "linccfw_" prefix as required by Section 4.3.1 of ADQL 2.1.
 
-use super::ADQL_UDF_PREFIX;
-use super::renamed::Renamed;
+use crate::adql::ADQL_UDF_PREFIX;
+use crate::adql::renamed::Renamed;
 use datafusion::arrow::compute::kernels::numeric::rem;
 use datafusion::arrow::datatypes::DataType;
 use datafusion::common::Result as DFResult;

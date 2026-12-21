@@ -1,10 +1,10 @@
 //! The parser and the helpers shared by all parts of the grammar.
 
-use super::tokens::Tokens;
 use crate::adql::features::{AdqlFeature, AdqlFeatures};
 use crate::adql::keywords::is_reserved_keyword;
 use crate::adql::keywords::{ReservedKeyword, keyword};
 use crate::adql::options::{AdqlOptions, FunctionPrefix};
+use crate::adql::parser::tokens::Tokens;
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{Expr, Ident, Query, Value};
 use datafusion::sql::sqlparser::parser::ParserError;

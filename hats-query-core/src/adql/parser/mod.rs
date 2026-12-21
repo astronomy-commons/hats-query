@@ -10,8 +10,8 @@
 //!
 //! The parser knows the functions defined by the standard with their arguments. User defined
 //! functions must have a prefix, which is a SHOULD of Section 4.3.1, the allowed ones are given in
-//! [`AdqlOptions`](crate::adql::AdqlOptions). Which functions are implemented, as well as names and data types, is checked when
-//! the query is planned.
+//! [`AdqlOptions`](crate::adql::AdqlOptions). Which functions are implemented, as well as names
+//! and data types, is checked when the query is planned.
 //!
 //! Where the grammar of ADQL 2.1 disagrees with its text or with SQL-92, which ADQL is based on:
 //! - Any expression returning a point is allowed where a point is, by Sections 4.2.14 and 4.2.16,

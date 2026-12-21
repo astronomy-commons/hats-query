@@ -3,7 +3,7 @@
 //! The lists follow the sections of the standard. They are sorted, so a word is found by binary
 //! search; that they are sorted and written in upper case is checked at compile time.
 
-use super::version::AdqlVersion;
+use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::keywords::Keyword;
 use std::cmp::Ordering;
 

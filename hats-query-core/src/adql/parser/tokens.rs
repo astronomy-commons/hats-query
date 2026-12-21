@@ -1,8 +1,8 @@
 //! Tokens of an ADQL query.
 
-use super::adql_parser::{Result, error_at};
 use crate::adql::dialect::AdqlDialect;
 use crate::adql::keywords::ReservedKeyword;
+use crate::adql::parser::adql_parser::{Result, error_at};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::parser::Parser;
 use datafusion::sql::sqlparser::tokenizer::{

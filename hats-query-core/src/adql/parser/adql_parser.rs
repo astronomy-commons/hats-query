@@ -2,7 +2,7 @@
 
 use super::tokens::Tokens;
 use crate::adql::identifier::is_reserved_keyword;
-use crate::adql::options::AdqlOptions;
+use crate::adql::options::{AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{Ident, Query};
 use datafusion::sql::sqlparser::keywords::Keyword;
@@ -37,6 +37,7 @@ pub(in crate::adql) fn parse_adql(
     let mut parser = AdqlParser {
         tokens: Tokens::new(query)?,
         version: options.version,
+        function_prefixes: options.function_prefixes,
         remaining_depth: recursion_limit,
         remaining_operations: MAX_OPERATIONS,
     };
@@ -66,6 +67,8 @@ pub(super) fn unquoted_word(token: &Token) -> Option<&str> {
 pub(super) struct AdqlParser {
     pub(super) tokens: Tokens,
     pub(super) version: AdqlVersion,
+    /// Prefixes of user defined functions
+    pub(super) function_prefixes: &'static [FunctionPrefix],
     /// How many more levels of nesting are allowed
     pub(super) remaining_depth: usize,
     /// How many more tables and operators are allowed, see [`MAX_OPERATIONS`]

@@ -38,7 +38,7 @@ fn not_reserved_words() {
         assert_unchanged(&[
             &format!("SELECT {word} FROM {word}"),
             &format!("SELECT {word}.{word} AS {word} FROM {word} AS {word}"),
-            &format!("SELECT {word} FROM t ORDER BY {word}"),
+            &format!("SELECT ivo_{word}({word}) FROM t ORDER BY {word}"),
         ]);
         for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
             assert_eq!(
@@ -200,6 +200,10 @@ fn error_location() {
             "found: > at Line: 3, Column: 9",
         ),
         ("SELECT a\nFROM t\n  WHERE a", "at Line: 3, Column: 9"),
+        (
+            "SELECT a\nFROM t\n  WHERE MOD(1) = 1",
+            "at Line: 3, Column: 9",
+        ),
     ]);
 }
 
@@ -219,6 +223,7 @@ fn nesting_within_limit() {
     const N: usize = RECURSION_LIMIT;
     for query in [
         format!("SELECT {}1{} FROM t", "(".repeat(N), ")".repeat(N)),
+        format!("SELECT {}1{} FROM t", "ABS(".repeat(N), ")".repeat(N)),
         format!(
             "SELECT a FROM t WHERE {}a = 1{}",
             "(".repeat(N),

@@ -1,14 +1,23 @@
 //! Helpers for tests of the parser.
 
 use super::adql_parser::{Result, parse_adql};
-use crate::adql::options::AdqlOptions;
+use crate::adql::options::{AdqlOptions, FunctionPrefix};
 use crate::adql::version::AdqlVersion;
 
 /// The default of DataFusion
 pub(super) const RECURSION_LIMIT: usize = 51;
 
+/// Prefixes of the functions declared in Lyonetia
+const FUNCTION_PREFIXES: &[FunctionPrefix] = &[
+    FunctionPrefix::new("ivo_").unwrap(),
+    FunctionPrefix::new("eso_").unwrap(),
+];
+
 pub(super) const fn options(version: AdqlVersion) -> AdqlOptions {
-    AdqlOptions { version }
+    AdqlOptions {
+        version,
+        function_prefixes: FUNCTION_PREFIXES,
+    }
 }
 
 /// Parses the query and prints it back as SQL.

@@ -83,14 +83,14 @@ fn top() {
 #[test]
 fn clauses() {
     assert_unchanged(&[
-        "SELECT a, b FROM t WHERE a > 1 GROUP BY a, t.b HAVING b > 1 ORDER BY a DESC, 2 ASC, c",
-        "SELECT a FROM t HAVING a > 1",
+        "SELECT a, COUNT(*) FROM t WHERE a > 1 GROUP BY a, t.b HAVING COUNT(*) > 1 ORDER BY a DESC, 2 ASC, c",
+        "SELECT COUNT(*) FROM t HAVING COUNT(*) > 1",
     ]);
     assert_unchanged_since_2_1(&[
-        "SELECT a FROM t GROUP BY a + 1",
-        "SELECT a FROM t GROUP BY 1 + 0, 'a', 1.5",
+        "SELECT COUNT(*) FROM t GROUP BY a + 1, FLOOR(a)",
+        "SELECT COUNT(*) FROM t GROUP BY 1 + 0, 'a', 1.5",
         "SELECT a FROM t ORDER BY t.a",
-        "SELECT a FROM t ORDER BY a + 1, -a DESC",
+        "SELECT a FROM t ORDER BY a + 1, ABS(a) DESC",
         "SELECT a FROM t OFFSET 10",
     ]);
     assert_invalid(&[
@@ -134,8 +134,8 @@ fn clauses() {
 fn constants_are_not_positions() {
     for (query, expected) in [
         (
-            "SELECT a FROM t GROUP BY 1, (2), -((+3)), a",
-            "SELECT a FROM t GROUP BY CAST(1 AS DOUBLE PRECISION), \
+            "SELECT COUNT(*) FROM t GROUP BY 1, (2), -((+3)), a",
+            "SELECT COUNT(*) FROM t GROUP BY CAST(1 AS DOUBLE PRECISION), \
              CAST((2) AS DOUBLE PRECISION), CAST(-((+3)) AS DOUBLE PRECISION), a",
         ),
         (
@@ -147,7 +147,7 @@ fn constants_are_not_positions() {
     }
     assert_invalid_in(
         AdqlVersion::V2_0,
-        &[("SELECT a FROM t GROUP BY 1", "a column")],
+        &[("SELECT COUNT(*) FROM t GROUP BY 1", "a column")],
     );
 }
 

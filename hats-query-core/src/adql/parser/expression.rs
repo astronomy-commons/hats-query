@@ -8,7 +8,7 @@ use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token};
 
 /// What an expression is in the ADQL grammar, it defines where the expression is allowed.
 ///
-/// The type of column references, parenthesized expressions, etc. is not known
+/// The type of column references, parenthesized expressions, aggregate functions, etc. is not known
 /// to the parser, so they are allowed as values of any type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExpressionKind {
@@ -22,10 +22,18 @@ pub(super) enum ExpressionKind {
     Literal,
     /// Any other `<value_expression_primary>`
     Primary,
+    /// `<user_defined_function>`
+    UserFunction,
     /// `<numeric_value_expression>` which is not a primary
     Numeric,
     /// `<string_value_expression>` which is not a primary
     String,
+    /// `<point_value>`, a `<geometry_value_function>` returning a point
+    Point,
+    /// CENTROID, which may be used as `<point_value>` since ADQL 2.1 only
+    Centroid,
+    /// Any other `<geometry_value_function>`
+    Geometry,
 }
 
 impl ExpressionKind {
@@ -33,7 +41,7 @@ impl ExpressionKind {
     pub(super) fn is_numeric(self) -> bool {
         matches!(
             self,
-            Self::Column | Self::Literal | Self::Primary | Self::Numeric
+            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::Numeric
         )
     }
 
@@ -41,8 +49,34 @@ impl ExpressionKind {
     pub(super) fn is_string(self) -> bool {
         matches!(
             self,
-            Self::Column | Self::Literal | Self::Primary | Self::String
+            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::String
         )
+    }
+
+    /// Whether it is allowed as `<geometry_value_expression>`.
+    pub(super) fn is_geometry(self, version: AdqlVersion) -> bool {
+        match self {
+            Self::Column
+            | Self::Literal
+            | Self::Primary
+            | Self::Point
+            | Self::Centroid
+            | Self::Geometry => true,
+            Self::UserFunction => version >= AdqlVersion::V2_1,
+            _ => false,
+        }
+    }
+
+    /// Whether it is allowed as `<coord_value>`.
+    ///
+    /// The grammar has nothing but columns and functions returning points, but by the text of ADQL
+    /// 2.1 it may be any expression returning a point, see Sections 4.2.14 and 4.2.16.
+    pub(super) fn is_point(self, version: AdqlVersion) -> bool {
+        match self {
+            Self::Column | Self::Point => true,
+            Self::Primary | Self::UserFunction | Self::Centroid => version >= AdqlVersion::V2_1,
+            _ => false,
+        }
     }
 
     fn describe(self) -> &'static str {
@@ -52,8 +86,10 @@ impl ExpressionKind {
             Self::Column => "a column",
             Self::Literal => "a literal",
             Self::Primary => "a value",
+            Self::UserFunction => "a user defined function",
             Self::Numeric => "a numeric expression",
             Self::String => "a string expression",
+            Self::Point | Self::Centroid | Self::Geometry => "a geometry",
         }
     }
 }
@@ -136,6 +172,17 @@ impl Expression {
         matches!(self.expr, Expr::Identifier(_))
     }
 
+    /// Whether it is a `<character_string_literal>`.
+    pub(super) fn is_string_literal(&self) -> bool {
+        matches!(
+            self.expr,
+            Expr::Value(ValueWithSpan {
+                value: Value::SingleQuotedString(_),
+                ..
+            })
+        )
+    }
+
     /// Whether it is an `<unsigned_decimal>`.
     pub(super) fn is_unsigned_integer(&self) -> bool {
         is_unsigned_integer(&self.expr)
@@ -164,6 +211,17 @@ impl Expression {
             expr = inner;
         }
         is_unsigned_integer(expr)
+    }
+
+    /// Whether it is a `<signed_integer>`.
+    pub(super) fn is_signed_integer(&self) -> bool {
+        match &self.expr {
+            Expr::UnaryOp {
+                op: UnaryOperator::Plus | UnaryOperator::Minus,
+                expr,
+            } => is_unsigned_integer(expr),
+            expr => is_unsigned_integer(expr),
+        }
     }
 
     /// `self op right`, both must be conditions.
@@ -447,7 +505,7 @@ impl AdqlParser {
         Ok(Expression::new(expr, ExpressionKind::Numeric, location))
     }
 
-    /// `<value_expression_primary>` or `<search_condition>` in parentheses
+    /// `<value_expression_primary>`, a function or `<search_condition>` in parentheses
     fn parse_primary(&mut self) -> Result<Expression> {
         let next = self.tokens.peek();
         match &next.token {
@@ -464,6 +522,13 @@ impl AdqlParser {
                 let span = next.span;
                 self.tokens.advance();
                 Ok(self.parse_string_rest(string, span))
+            }
+            Token::Word(word)
+                if word.quote_style.is_none() && *self.tokens.peek_nth(1) == Token::LParen =>
+            {
+                let name = word.clone().into_ident(next.span);
+                self.tokens.advance();
+                self.parse_function(name)
             }
             Token::Word(_) => self.parse_column_reference(),
             _ => self.tokens.unexpected("an expression"),

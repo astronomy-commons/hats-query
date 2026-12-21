@@ -11,7 +11,7 @@ fn value_expressions() {
         "SELECT a + b - c * d / e FROM t",
         "SELECT -a, +a, -(-a), a * -b, a - -b, -a * b FROM t",
         "SELECT (a), ((a + b)) * 2, (NULL) FROM t",
-        "SELECT NULL, 'a' || b || c || (1 + 2) FROM t",
+        "SELECT NULL, 'a' || b || ivo_f(c) || (1 + 2) FROM t",
         "SELECT (a || b) + 1 FROM t",
     ]);
     assert_invalid(&[
@@ -46,7 +46,33 @@ fn value_expressions() {
 fn operand_types() {
     assert_invalid_in(
         AdqlVersion::V2_1,
-        &[("SELECT a FROM t WHERE a LIKE 1 + 1", "a string expression")],
+        &[
+            (
+                "SELECT LOWER(a) + 1 FROM t",
+                "a numeric expression, found: a string",
+            ),
+            (
+                "SELECT -LOWER(a) FROM t",
+                "a numeric expression, found: a string",
+            ),
+            (
+                "SELECT 2 * POINT(1, 2) FROM t",
+                "a numeric expression, found: a geometry",
+            ),
+            (
+                "SELECT ABS(a) || 'a' FROM t",
+                "a string expression, found: a numeric",
+            ),
+            (
+                "SELECT 'a' || POINT(1, 2) FROM t",
+                "a string expression, found: a geometry",
+            ),
+            (
+                "SELECT a FROM t WHERE ABS(a) LIKE 'a'",
+                "a string expression",
+            ),
+            ("SELECT a FROM t WHERE a LIKE 1 + 1", "a string expression"),
+        ],
     );
 }
 
@@ -54,7 +80,7 @@ fn operand_types() {
 fn predicates() {
     assert_unchanged(&[
         "SELECT a FROM t WHERE a = 1 AND b <> 1 AND c < 1 AND d > 1 AND e <= 1 AND f >= 1",
-        "SELECT a FROM t WHERE a = NULL AND 'a' = b",
+        "SELECT a FROM t WHERE a = NULL AND 'a' = b AND POINT('', 1, 2) = c",
         "SELECT a FROM t WHERE a BETWEEN -1 AND b + 1 AND c NOT BETWEEN 1 AND 2",
         "SELECT a FROM t WHERE a IN (1, b + 1, 'c') AND a NOT IN ((1), 2)",
         "SELECT a FROM t WHERE a IN (1)",
@@ -128,6 +154,10 @@ fn search_conditions() {
         (
             "SELECT (a = 1) FROM t",
             "a value expression, found: a condition",
+        ),
+        (
+            "SELECT ABS((a = 1)) FROM t",
+            "a numeric expression, found: a condition",
         ),
         ("SELECT a FROM t ORDER BY (a = 1)", "found: a condition"),
     ]);

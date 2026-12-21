@@ -225,7 +225,12 @@ fn other_statements() {
 #[test]
 fn error_location() {
     assert_invalid(&[
-        ("SELECT a\nFROM t\n  WHERE a >", "found: EOF"),
+        // The end of the query is right after its last token
+        (
+            "SELECT a\nFROM t\n  WHERE a >  -- comment\n",
+            "found: EOF at Line: 3, Column: 12",
+        ),
+        ("", "found: EOF at Line: 1, Column: 1"),
         (
             "SELECT a\nFROM t\n  WHERE > 1",
             "found: > at Line: 3, Column: 9",

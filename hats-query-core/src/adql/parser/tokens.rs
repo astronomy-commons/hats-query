@@ -4,18 +4,19 @@ use crate::adql::dialect::AdqlDialect;
 use crate::adql::keywords::ReservedKeyword;
 use crate::adql::parser::adql_parser::{Result, error_at};
 use crate::adql::version::AdqlVersion;
-use datafusion::sql::sqlparser::parser::Parser;
 use datafusion::sql::sqlparser::tokenizer::{
-    Location, Token, TokenWithSpan, Tokenizer, Whitespace, Word,
+    Location, Span, Token, TokenWithSpan, Tokenizer, Whitespace, Word,
 };
 
 /// Cursor over the tokens of a query, they follow the lexical rules of ADQL.
 ///
-/// It hides the sqlparser parser, so its SQL grammar can't be used by mistake. Keywords are matched
-/// in any letter case, but never with delimited identifiers, and only in the versions of ADQL which
-/// reserve them.
+/// Keywords are matched in any letter case, but never with delimited identifiers, and only in the
+/// versions of ADQL which reserve them. Whitespaces and comments are skipped.
 pub(super) struct Tokens {
-    parser: Parser<'static>,
+    /// Tokens without whitespaces, the last one is always [`Token::EOF`].
+    tokens: Vec<TokenWithSpan>,
+    /// Index of the next token, the cursor never goes past [`Token::EOF`].
+    index: usize,
     version: AdqlVersion,
 }
 
@@ -29,27 +30,33 @@ impl Tokens {
         for [left, right] in tokens.array_windows() {
             check_separated(left, right)?;
         }
-        // Looking ahead goes through whitespaces again and again, which is slow if there are many
         tokens.retain(|token| !matches!(token.token, Token::Whitespace(_)));
+        // The end has a place, so errors at the end of the query have it too
+        let end = tokens
+            .last()
+            .map_or_else(|| Location::new(1, 1), |token| token.span.end);
+        tokens.push(TokenWithSpan::new(Token::EOF, Span::new(end, end)));
         Ok(Self {
-            parser: Parser::new(&AdqlDialect).with_tokens_with_locations(tokens),
+            tokens,
+            index: 0,
             version,
         })
     }
 
     /// The next token.
     pub(super) fn peek(&self) -> &TokenWithSpan {
-        self.parser.peek_token_ref()
+        &self.tokens[self.index]
     }
 
-    /// The token after `n` next ones.
+    /// The token after `n` next ones, [`Token::EOF`] after the end.
     pub(super) fn peek_nth(&self, n: usize) -> &Token {
-        &self.parser.peek_nth_token_ref(n).token
+        let last = self.tokens.len() - 1;
+        &self.tokens[self.index.saturating_add(n).min(last)].token
     }
 
-    /// The last consumed token.
-    pub(super) fn previous(&self) -> &TokenWithSpan {
-        self.parser.get_current_token()
+    /// The last consumed token, if any.
+    pub(super) fn previous(&self) -> Option<&TokenWithSpan> {
+        self.index.checked_sub(1).map(|index| &self.tokens[index])
     }
 
     /// Place of the next token.
@@ -57,19 +64,29 @@ impl Tokens {
         self.peek().span.start
     }
 
-    /// Consumes the next token, whatever it is.
+    /// Consumes the next token, whatever it is, but not [`Token::EOF`].
     pub(super) fn advance(&mut self) {
-        self.parser.advance_token();
+        if self.index + 1 < self.tokens.len() {
+            self.index += 1;
+        }
     }
 
     /// Consumes the next token if it is the given one, returns whether it is.
     pub(super) fn consume(&mut self, token: &Token) -> bool {
-        self.parser.consume_token(token)
+        let consumed = self.peek().token == *token;
+        if consumed {
+            self.advance();
+        }
+        consumed
     }
 
     /// Consumes the given token, returns an error if it is not the next one.
     pub(super) fn expect(&mut self, token: &Token) -> Result<()> {
-        self.parser.expect_token(token).map(|_| ())
+        if self.consume(token) {
+            Ok(())
+        } else {
+            self.unexpected(&token.to_string())
+        }
     }
 
     /// Whether the token is the keyword, which is reserved in the version of the query.
@@ -126,7 +143,11 @@ impl Tokens {
 
     /// An error for the next token not being the `expected` one.
     pub(super) fn unexpected<T>(&self, expected: &str) -> Result<T> {
-        self.parser.expected_ref(expected, self.peek())
+        let found = self.peek();
+        Err(error_at(
+            format!("Expected: {expected}, found: {found}"),
+            found.span.start,
+        ))
     }
 }
 

@@ -322,9 +322,15 @@ impl AdqlParser {
     /// End of the query, with an optional semicolon.
     pub(super) fn expect_end(&mut self) -> Result<()> {
         // LIMIT is not reserved, so it could be just parsed as an alias
-        let previous = self.tokens.previous();
         let next = self.tokens.peek();
-        for (token, argument) in [(previous, &next.token), (next, self.tokens.peek_nth(1))] {
+        let previous = self
+            .tokens
+            .previous()
+            .map(|previous| (previous, &next.token));
+        for (token, argument) in previous
+            .into_iter()
+            .chain([(next, self.tokens.peek_nth(1))])
+        {
             if unquoted_word(&token.token).is_some_and(|word| word.eq_ignore_ascii_case("LIMIT"))
                 && matches!(argument, Token::Number(..))
             {

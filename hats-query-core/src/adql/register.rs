@@ -1,6 +1,100 @@
-use crate::adql::math::register_math_udfs;
-use datafusion::prelude::*;
+//! Implementations of ADQL functions in DataFusion.
 
-pub fn register_adql(ctx: &SessionContext) {
-    register_math_udfs(ctx);
+use super::functions::StandardFunction;
+use super::math;
+use super::renamed::Renamed;
+use datafusion::functions::math as datafusion_math;
+use datafusion::logical_expr::ScalarUDF;
+use datafusion::prelude::*;
+use std::sync::Arc;
+
+/// How a function of the standard is implemented.
+enum Implementation {
+    /// DataFusion's function of the same name, which does what the standard says
+    BuiltIn,
+    /// A function registered under the name of the standard one
+    Udf(Arc<ScalarUDF>),
+    /// Not implemented, so a query with it can't be planned
+    Missing,
 }
+
+impl Implementation {
+    fn of(function: StandardFunction) -> Self {
+        use Implementation::{BuiltIn, Missing, Udf};
+        use StandardFunction as F;
+
+        match function {
+            F::Abs
+            | F::Acos
+            | F::Asin
+            | F::Atan
+            | F::Atan2
+            | F::Cos
+            | F::Cot
+            | F::Degrees
+            | F::Exp
+            | F::Floor
+            | F::Log10
+            | F::Pi
+            | F::Power
+            | F::Radians
+            | F::Round
+            | F::Sin
+            | F::Sqrt
+            | F::Tan
+            | F::Coalesce
+            | F::Lower
+            | F::Upper => BuiltIn,
+            F::Ceiling => Udf(datafusion_math::ceil()),
+            F::Log => Udf(datafusion_math::ln()),
+            F::Mod => Udf(Arc::new(math::modulo())),
+            F::Rand => Udf(Arc::new(math::rand())),
+            F::Truncate => Udf(datafusion_math::round()),
+            F::Area
+            | F::Box
+            | F::Centroid
+            | F::Circle
+            | F::Contains
+            | F::Coord1
+            | F::Coord2
+            | F::Coordsys
+            | F::Distance
+            | F::Intersects
+            | F::Point
+            | F::Polygon
+            | F::Region
+            | F::InUnit => Missing,
+        }
+    }
+}
+
+/// Registers the implementations of ADQL functions in the session context.
+///
+/// DataFusion lowers names of functions which are not delimited, so they are registered in lower
+/// case. A function which is not implemented is deregistered, so a DataFusion's function of the
+/// same name, like CONTAINS for strings, can't be called instead.
+pub fn register_adql(ctx: &SessionContext) {
+    // ADQL has none of them, they have the prefix of user defined functions instead
+    for udf in datafusion_math::functions() {
+        if StandardFunction::find(&udf.name().to_ascii_uppercase()).is_none() {
+            ctx.deregister_udf(udf.name());
+        }
+    }
+    for &function in StandardFunction::ALL {
+        let name = function.name().to_ascii_lowercase();
+        match Implementation::of(function) {
+            Implementation::BuiltIn => {}
+            Implementation::Udf(udf) => {
+                ctx.register_udf(Renamed::new(name, udf).into());
+            }
+            Implementation::Missing => {
+                ctx.deregister_udf(&name);
+            }
+        }
+    }
+    math::register_prefixed_udfs(ctx);
+}
+
+#[cfg(test)]
+#[path = "register_tests.rs"]
+mod tests;

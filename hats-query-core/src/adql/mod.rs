@@ -3,6 +3,7 @@
 mod common;
 mod context;
 mod dialect;
+mod functions;
 mod identifier;
 mod keywords;
 mod math;

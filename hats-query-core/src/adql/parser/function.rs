@@ -6,8 +6,8 @@
 
 use super::adql_parser::{AdqlParser, Result, error_at, unquoted_word};
 use super::expression::{Expression, ExpressionKind};
-use crate::adql::keywords::is_reserved_keyword;
-use crate::adql::keywords::keyword;
+use crate::adql::functions::StandardFunction;
+use crate::adql::keywords::{is_reserved_keyword, keyword};
 use crate::adql::version::AdqlVersion;
 use datafusion::sql::sqlparser::ast::{
     CastKind, CharacterLength, DataType, DuplicateTreatment, Expr, Function, FunctionArg,
@@ -15,10 +15,9 @@ use datafusion::sql::sqlparser::ast::{
 };
 use datafusion::sql::sqlparser::tokenizer::{Location, Token};
 
-/// A function defined by the standard, except for those with a special syntax.
+/// Parameters and the result of a function defined by the standard.
 #[derive(Clone, Copy)]
-struct StandardFunction {
-    since: AdqlVersion,
+struct Signature {
     parameters: Parameters,
     result: ExpressionKind,
 }
@@ -56,48 +55,54 @@ enum Parameter {
     Region,
 }
 
-impl StandardFunction {
-    /// Finds a function by its name in upper case.
-    fn find(name: &str) -> Option<Self> {
-        use AdqlVersion::{V2_0, V2_1};
+impl Signature {
+    fn of(function: StandardFunction) -> Self {
         use ExpressionKind as Kind;
         use Parameter as P;
         use Parameters::{
             CenteredShape, Coordinates, Distance, Fixed, Rounding, Seed, Values, Vertices,
         };
+        use StandardFunction as F;
 
-        let (since, parameters, result) = match name {
-            "ABS" | "ACOS" | "ASIN" | "ATAN" | "CEILING" | "COS" | "COT" | "DEGREES" | "EXP"
-            | "FLOOR" | "LOG" | "LOG10" | "RADIANS" | "SIN" | "SQRT" | "TAN" => {
-                (V2_0, Fixed(&[P::Numeric]), Kind::Numeric)
-            }
-            "ATAN2" | "MOD" | "POWER" => (V2_0, Fixed(&[P::Numeric, P::Numeric]), Kind::Numeric),
-            "PI" => (V2_0, Fixed(&[]), Kind::Numeric),
-            "RAND" => (V2_0, Seed, Kind::Numeric),
-            "ROUND" | "TRUNCATE" => (V2_0, Rounding, Kind::Numeric),
+        let (parameters, result) = match function {
+            F::Abs
+            | F::Acos
+            | F::Asin
+            | F::Atan
+            | F::Ceiling
+            | F::Cos
+            | F::Cot
+            | F::Degrees
+            | F::Exp
+            | F::Floor
+            | F::Log
+            | F::Log10
+            | F::Radians
+            | F::Sin
+            | F::Sqrt
+            | F::Tan => (Fixed(&[P::Numeric]), Kind::Numeric),
+            F::Atan2 | F::Mod | F::Power => (Fixed(&[P::Numeric, P::Numeric]), Kind::Numeric),
+            F::Pi => (Fixed(&[]), Kind::Numeric),
+            F::Rand => (Seed, Kind::Numeric),
+            F::Round | F::Truncate => (Rounding, Kind::Numeric),
 
-            "AREA" => (V2_0, Fixed(&[P::Geometry]), Kind::Numeric),
-            "BOX" => (V2_0, CenteredShape { n_sizes: 2 }, Kind::Geometry),
-            "CENTROID" => (V2_0, Fixed(&[P::Geometry]), Kind::Centroid),
-            "CIRCLE" => (V2_0, CenteredShape { n_sizes: 1 }, Kind::Geometry),
-            "CONTAINS" | "INTERSECTS" => (V2_0, Fixed(&[P::Geometry, P::Geometry]), Kind::Numeric),
-            "COORD1" | "COORD2" => (V2_0, Fixed(&[P::Point]), Kind::Numeric),
-            "COORDSYS" => (V2_0, Fixed(&[P::Geometry]), Kind::String),
-            "DISTANCE" => (V2_0, Distance, Kind::Numeric),
-            "POINT" => (V2_0, Coordinates, Kind::Point),
-            "POLYGON" => (V2_0, Vertices, Kind::Geometry),
-            "REGION" => (V2_0, Fixed(&[P::Region]), Kind::Geometry),
+            F::Area => (Fixed(&[P::Geometry]), Kind::Numeric),
+            F::Box => (CenteredShape { n_sizes: 2 }, Kind::Geometry),
+            F::Centroid => (Fixed(&[P::Geometry]), Kind::Centroid),
+            F::Circle => (CenteredShape { n_sizes: 1 }, Kind::Geometry),
+            F::Contains | F::Intersects => (Fixed(&[P::Geometry, P::Geometry]), Kind::Numeric),
+            F::Coord1 | F::Coord2 => (Fixed(&[P::Point]), Kind::Numeric),
+            F::Coordsys => (Fixed(&[P::Geometry]), Kind::String),
+            F::Distance => (Distance, Kind::Numeric),
+            F::Point => (Coordinates, Kind::Point),
+            F::Polygon => (Vertices, Kind::Geometry),
+            F::Region => (Fixed(&[P::Region]), Kind::Geometry),
 
-            "COALESCE" => (V2_1, Values, Kind::Primary),
-            "IN_UNIT" => (V2_1, Fixed(&[P::Numeric, P::StringLiteral]), Kind::Numeric),
-            "LOWER" | "UPPER" => (V2_1, Fixed(&[P::String]), Kind::String),
-            _ => return None,
+            F::Coalesce => (Values, Kind::Primary),
+            F::InUnit => (Fixed(&[P::Numeric, P::StringLiteral]), Kind::Numeric),
+            F::Lower | F::Upper => (Fixed(&[P::String]), Kind::String),
         };
-        Some(Self {
-            since,
-            parameters,
-            result,
-        })
+        Self { parameters, result }
     }
 }
 
@@ -268,14 +273,15 @@ impl AdqlParser {
         })?;
         let kind = match standard {
             Some(standard) => {
+                let signature = Signature::of(standard);
                 let arguments = Arguments {
                     function,
                     args: &args,
                     version: self.version,
                     location,
                 };
-                arguments.check(standard.parameters)?;
-                standard.result
+                arguments.check(signature.parameters)?;
+                signature.result
             }
             None => ExpressionKind::UserFunction,
         };
@@ -295,7 +301,7 @@ impl AdqlParser {
         location: Location,
     ) -> Result<Option<StandardFunction>> {
         if let Some(standard) = StandardFunction::find(function) {
-            self.require(standard.since, function, location)?;
+            self.require(standard.since(), function, location)?;
             return Ok(Some(standard));
         }
         if is_reserved_keyword(function, self.version) {

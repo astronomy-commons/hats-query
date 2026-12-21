@@ -78,6 +78,41 @@ impl AdqlParser {
         self.version >= version
     }
 
+    /// Returns an error if `feature`, which starts at the given `location`, requires a later
+    /// version of ADQL than the query is written in.
+    pub(super) fn require(
+        &self,
+        version: AdqlVersion,
+        feature: &str,
+        location: Location,
+    ) -> Result<()> {
+        if self.since(version) {
+            return Ok(());
+        }
+        let message = format!(
+            "{feature} requires {version}, but the query is in {}",
+            self.version
+        );
+        Err(error_at(message, location))
+    }
+
+    /// Consumes the next token if it is the given keyword, returns whether it is.
+    ///
+    /// Returns an error if the keyword requires a later version of ADQL than the query is written
+    /// in. Must be used only where nothing else is valid, since it may be not reserved there.
+    pub(super) fn consume_keyword_since(
+        &mut self,
+        version: AdqlVersion,
+        keyword: Keyword,
+    ) -> Result<bool> {
+        let location = self.tokens.location();
+        let consumed = self.tokens.consume_keyword(keyword);
+        if consumed {
+            self.require(version, &keyword.to_string(), location)?;
+        }
+        Ok(consumed)
+    }
+
     /// Runs `parse` one nesting level deeper, returns an error if it is too deep.
     ///
     /// Each recursion goes through parentheses, which call it, or must call it itself. It also

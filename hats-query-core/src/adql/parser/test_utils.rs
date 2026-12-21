@@ -25,6 +25,15 @@ pub(super) fn assert_unchanged(queries: &[&str]) {
     }
 }
 
+/// Checks that the queries are valid in ADQL 2.1 only and are printed back with no changes.
+pub(super) fn assert_unchanged_since_2_1(queries: &[&str]) {
+    for query in queries {
+        assert_eq!(reprint(query, AdqlVersion::V2_1).as_deref(), Ok(*query));
+        let result = reprint(query, AdqlVersion::V2_0);
+        assert!(result.is_err(), "{query}: {result:?}");
+    }
+}
+
 /// Checks that the queries are invalid in both versions, and the error has the given text.
 pub(super) fn assert_invalid(queries: &[(&str, &str)]) {
     for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {

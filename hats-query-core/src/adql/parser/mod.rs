@@ -5,7 +5,8 @@
 //! SQL grammar, so nothing but ADQL is accepted, and only the words reserved by ADQL are reserved.
 //!
 //! Methods are named after the grammar rules they parse, differences between versions of the
-//! standard are found by [`AdqlParser::since`](adql_parser::AdqlParser::since).
+//! standard are found by [`AdqlParser::since`](adql_parser::AdqlParser::since) and
+//! [`AdqlParser::require`](adql_parser::AdqlParser::require).
 //!
 //! Where the grammar of ADQL 2.1 disagrees with its text or with SQL-92, which ADQL is based on:
 //! - There is no `%` operator, though an example in Section 4.5.1 has it. MOD is the same.

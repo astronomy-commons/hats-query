@@ -1,8 +1,8 @@
-//! Value expressions.
+//! Search conditions and value expressions.
 
-use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at};
+use super::adql_parser::{AdqlParser, MAX_TABLE_NAME_PARTS, Result, error_at, is_unsigned_decimal};
 use crate::adql::version::AdqlVersion;
-use datafusion::sql::sqlparser::ast::{BinaryOperator, Expr, UnaryOperator, Value};
+use datafusion::sql::sqlparser::ast::{BinaryOperator, Expr, UnaryOperator, Value, ValueWithSpan};
 use datafusion::sql::sqlparser::keywords::Keyword;
 use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token};
 
@@ -12,6 +12,8 @@ use datafusion::sql::sqlparser::tokenizer::{Location, Span, Token};
 /// to the parser, so they are allowed as values of any type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExpressionKind {
+    /// `<search_condition>`, ADQL has no boolean values, so it is not a value expression
+    Condition,
     /// NULL, which is a value expression, but can't be a part of another one without parentheses
     Null,
     /// `<column_reference>`
@@ -45,6 +47,7 @@ impl ExpressionKind {
 
     fn describe(self) -> &'static str {
         match self {
+            Self::Condition => "a condition",
             Self::Null => "NULL",
             Self::Column => "a column",
             Self::Literal => "a literal",
@@ -76,6 +79,14 @@ impl Expression {
         }
     }
 
+    fn condition(expr: Expr, location: Location) -> Self {
+        Self::new(expr, ExpressionKind::Condition, location)
+    }
+
+    pub(super) fn kind(&self) -> ExpressionKind {
+        self.kind
+    }
+
     /// Returns an error unless the expression `is_allowed` here, `expected` describes what is.
     pub(super) fn check(&self, is_allowed: bool, expected: &str) -> Result<()> {
         if is_allowed {
@@ -87,9 +98,19 @@ impl Expression {
         ))
     }
 
+    /// `<search_condition>`
+    fn into_condition(self) -> Result<Expr> {
+        self.check(
+            self.kind == ExpressionKind::Condition,
+            "a condition, like CONTAINS(...) = 1, since ADQL has no boolean values",
+        )?;
+        Ok(self.expr)
+    }
+
     /// `<value_expression>`
-    fn into_value(self) -> Expr {
-        self.expr
+    pub(super) fn into_value(self) -> Result<Expr> {
+        self.check(self.kind != ExpressionKind::Condition, "a value expression")?;
+        Ok(self.expr)
     }
 
     /// `<numeric_value_expression>`
@@ -104,12 +125,70 @@ impl Expression {
         Ok(self.expr)
     }
 
+    /// `<column_reference>`, `expected` describes it in the error message.
+    fn into_column(self, expected: &str) -> Result<Expr> {
+        self.check(self.kind == ExpressionKind::Column, expected)?;
+        Ok(self.expr)
+    }
+
+    /// Whether it is a column without a table name.
+    pub(super) fn is_unqualified_column(&self) -> bool {
+        matches!(self.expr, Expr::Identifier(_))
+    }
+
+    /// Whether it is an `<unsigned_decimal>`.
+    pub(super) fn is_unsigned_integer(&self) -> bool {
+        is_unsigned_integer(&self.expr)
+    }
+
+    /// Whether it is an `<unsigned_numeric_literal>`.
+    pub(super) fn is_numeric_literal(&self) -> bool {
+        matches!(
+            self.expr,
+            Expr::Value(ValueWithSpan {
+                value: Value::Number(..),
+                ..
+            })
+        )
+    }
+
+    /// Whether it is an integer literal with any signs and parentheses.
+    pub(super) fn is_integer_constant(&self) -> bool {
+        let mut expr = &self.expr;
+        while let Expr::Nested(inner)
+        | Expr::UnaryOp {
+            op: UnaryOperator::Plus | UnaryOperator::Minus,
+            expr: inner,
+        } = expr
+        {
+            expr = inner;
+        }
+        is_unsigned_integer(expr)
+    }
+
+    /// `self op right`, both must be conditions.
+    fn join_conditions(self, op: BinaryOperator, right: Self) -> Result<Self> {
+        let location = self.location;
+        let expr = binary(self.into_condition()?, op, right.into_condition()?);
+        Ok(Self::condition(expr, location))
+    }
+
     /// `self op right`, both must be numeric.
     fn join_numbers(self, op: BinaryOperator, right: Self) -> Result<Self> {
         let location = self.location;
         let expr = binary(self.into_numeric()?, op, right.into_numeric()?);
         Ok(Self::new(expr, ExpressionKind::Numeric, location))
     }
+}
+
+fn is_unsigned_integer(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Value(ValueWithSpan {
+            value: Value::Number(number, _),
+            ..
+        }) if is_unsigned_decimal(number)
+    )
 }
 
 fn binary(left: Expr, op: BinaryOperator, right: Expr) -> Expr {
@@ -120,14 +199,158 @@ fn binary(left: Expr, op: BinaryOperator, right: Expr) -> Expr {
     }
 }
 
+// Conditions and value expressions may both start with any number of parentheses, so it isn't
+// known which one it is until it is parsed. Methods here return any of them and check the kind of
+// the operands, instead of trying one rule after another, which is exponentially slow.
 impl AdqlParser {
-    /// `<value_expression>`
-    pub(super) fn parse_value_expression(&mut self) -> Result<Expr> {
-        Ok(self.parse_operand()?.into_value())
+    /// `<search_condition>`
+    pub(super) fn parse_search_condition(&mut self) -> Result<Expr> {
+        self.parse_expression()?.into_condition()
     }
 
     /// `<value_expression>`
-    fn parse_operand(&mut self) -> Result<Expression> {
+    pub(super) fn parse_value_expression(&mut self) -> Result<Expr> {
+        self.parse_operand()?.into_value()
+    }
+
+    /// `<search_condition>` or `<value_expression>`
+    fn parse_expression(&mut self) -> Result<Expression> {
+        let mut left = self.parse_boolean_term()?;
+        while self.tokens.consume_keyword(Keyword::OR) {
+            self.count_operation()?;
+            let right = self.parse_boolean_term()?;
+            left = left.join_conditions(BinaryOperator::Or, right)?;
+        }
+        Ok(left)
+    }
+
+    /// `<boolean_term>` or `<value_expression>`
+    fn parse_boolean_term(&mut self) -> Result<Expression> {
+        let mut left = self.parse_boolean_factor()?;
+        while self.tokens.consume_keyword(Keyword::AND) {
+            self.count_operation()?;
+            let right = self.parse_boolean_factor()?;
+            left = left.join_conditions(BinaryOperator::And, right)?;
+        }
+        Ok(left)
+    }
+
+    /// `<boolean_factor>` or `<value_expression>`
+    fn parse_boolean_factor(&mut self) -> Result<Expression> {
+        let location = self.tokens.location();
+        if !self.tokens.consume_keyword(Keyword::NOT) {
+            return self.parse_predicate();
+        }
+        let expr = Expr::UnaryOp {
+            op: UnaryOperator::Not,
+            expr: Box::new(self.parse_predicate()?.into_condition()?),
+        };
+        Ok(Expression::condition(expr, location))
+    }
+
+    /// `<predicate>`, `<value_expression>` or `<search_condition>` in parentheses
+    fn parse_predicate(&mut self) -> Result<Expression> {
+        let location = self.tokens.location();
+        let left = self.parse_operand()?;
+        let expr = if let Some(op) = self.parse_comparison_operator() {
+            binary(left.into_value()?, op, self.parse_value_expression()?)
+        } else if self.tokens.consume_keyword(Keyword::IS) {
+            self.parse_is_null(left)?
+        } else {
+            let negated = self.tokens.consume_keyword(Keyword::NOT);
+            if self.tokens.consume_keyword(Keyword::BETWEEN) {
+                self.parse_between(left, negated)?
+            } else if self.tokens.consume_keyword(Keyword::IN) {
+                self.parse_in(left, negated)?
+            } else if self.tokens.consume_keyword(Keyword::LIKE) {
+                let (expr, pattern) = self.parse_like_operands(left)?;
+                Expr::Like {
+                    negated,
+                    any: false,
+                    expr,
+                    pattern,
+                    escape_char: None,
+                }
+            } else if self.consume_keyword_since(AdqlVersion::V2_1, Keyword::ILIKE)? {
+                let (expr, pattern) = self.parse_like_operands(left)?;
+                Expr::ILike {
+                    negated,
+                    any: false,
+                    expr,
+                    pattern,
+                    escape_char: None,
+                }
+            } else if negated {
+                return self.tokens.unexpected("BETWEEN, IN or LIKE after NOT");
+            } else {
+                return Ok(left);
+            }
+        };
+        Ok(Expression::condition(expr, location))
+    }
+
+    /// `<null_predicate>` after IS, only columns are allowed, unlike in SQL
+    fn parse_is_null(&mut self, left: Expression) -> Result<Expr> {
+        let column = Box::new(left.into_column("a column before IS")?);
+        let negated = self.tokens.consume_keyword(Keyword::NOT);
+        self.tokens.expect_keyword(Keyword::NULL)?;
+        Ok(if negated {
+            Expr::IsNotNull(column)
+        } else {
+            Expr::IsNull(column)
+        })
+    }
+
+    /// `<between_predicate>` after BETWEEN
+    fn parse_between(&mut self, left: Expression, negated: bool) -> Result<Expr> {
+        let expr = Box::new(left.into_value()?);
+        let low = Box::new(self.parse_value_expression()?);
+        self.tokens.expect_keyword(Keyword::AND)?;
+        let high = Box::new(self.parse_value_expression()?);
+        Ok(Expr::Between {
+            expr,
+            negated,
+            low,
+            high,
+        })
+    }
+
+    /// `<in_predicate>` after IN
+    fn parse_in(&mut self, left: Expression, negated: bool) -> Result<Expr> {
+        let expr = Box::new(left.into_value()?);
+        let list =
+            self.parenthesized(|parser| parser.comma_separated(Self::parse_value_expression))?;
+        Ok(Expr::InList {
+            expr,
+            list,
+            negated,
+        })
+    }
+
+    /// The string and the pattern of `<like_predicate>` after LIKE or ILIKE
+    fn parse_like_operands(&mut self, left: Expression) -> Result<(Box<Expr>, Box<Expr>)> {
+        let string = left.into_string()?;
+        let pattern = self.parse_operand()?.into_string()?;
+        Ok((Box::new(string), Box::new(pattern)))
+    }
+
+    /// `<comp_op>`
+    fn parse_comparison_operator(&mut self) -> Option<BinaryOperator> {
+        let op = match self.tokens.peek().token {
+            Token::Eq => BinaryOperator::Eq,
+            Token::Neq => BinaryOperator::NotEq,
+            Token::Lt => BinaryOperator::Lt,
+            Token::Gt => BinaryOperator::Gt,
+            Token::LtEq => BinaryOperator::LtEq,
+            Token::GtEq => BinaryOperator::GtEq,
+            _ => return None,
+        };
+        self.tokens.advance();
+        Some(op)
+    }
+
+    /// `<value_expression>` or `<search_condition>` in parentheses
+    pub(super) fn parse_operand(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
         if self.tokens.consume_keyword(Keyword::NULL) {
             return Ok(Expression::new(
@@ -201,7 +424,7 @@ impl AdqlParser {
         Ok(Expression::new(expr, ExpressionKind::Numeric, location))
     }
 
-    /// `<value_expression_primary>`
+    /// `<value_expression_primary>` or `<search_condition>` in parentheses
     fn parse_primary(&mut self) -> Result<Expression> {
         let next = self.tokens.peek();
         match &next.token {
@@ -224,12 +447,12 @@ impl AdqlParser {
         }
     }
 
-    /// `<value_expression>` in parentheses
+    /// `<value_expression>` or `<search_condition>` in parentheses
     fn parse_parenthesized_expression(&mut self) -> Result<Expression> {
         let location = self.tokens.location();
-        let inner = self.parenthesized(Self::parse_operand)?;
+        let inner = self.parenthesized(Self::parse_expression)?;
         let kind = match inner.kind {
-            ExpressionKind::Literal => ExpressionKind::Literal,
+            kind @ (ExpressionKind::Condition | ExpressionKind::Literal) => kind,
             _ => ExpressionKind::Primary,
         };
         let expr = Expr::Nested(Box::new(inner.expr));

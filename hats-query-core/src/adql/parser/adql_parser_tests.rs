@@ -38,6 +38,7 @@ fn not_reserved_words() {
         assert_unchanged(&[
             &format!("SELECT {word} FROM {word}"),
             &format!("SELECT {word}.{word} AS {word} FROM {word} AS {word}"),
+            &format!("SELECT {word} FROM t ORDER BY {word}"),
         ]);
         for version in [AdqlVersion::V2_0, AdqlVersion::V2_1] {
             assert_eq!(
@@ -64,6 +65,9 @@ fn reserved_words() {
             format!("SELECT a FROM s.{word}"),
             format!("SELECT a FROM t AS {word}"),
             format!("SELECT a FROM t {word}"),
+            format!("SELECT a FROM t WHERE {word} = 1"),
+            format!("SELECT a FROM t GROUP BY {word}"),
+            format!("SELECT a FROM t ORDER BY {word}"),
         ] {
             assert_invalid(&[(&query, "")]);
             assert_eq!(
@@ -146,6 +150,31 @@ fn split_strings() {
     assert_invalid_in(AdqlVersion::V2_1, &[(query, "found: 'b''")]);
 }
 
+#[test]
+fn whitespace_and_comments() {
+    for query in [
+        "SELECT a,b FROM t WHERE a>1",
+        "  SELECT\n\ta\r\n, b\nFROM t\nWHERE a > 1\n",
+        "-- 'before\nSELECT a --- a, \"\n, b FROM t WHERE a > 1 -- after",
+        "SELECT a, b FROM t WHERE a > 1;",
+        "SELECT a, b FROM t WHERE a > 1 ; -- after",
+    ] {
+        assert_eq!(
+            reprint(query, AdqlVersion::V2_1).as_deref(),
+            Ok("SELECT a, b FROM t WHERE a > 1"),
+            "{query}"
+        );
+    }
+    assert_invalid(&[
+        ("SELECT a /* comment */ FROM t", "/* */"),
+        ("SELECT a FROM t; SELECT b FROM t", "single query"),
+        ("SELECT a FROM t;;", "single query"),
+        ("", "SELECT"),
+        ("-- comment", "SELECT"),
+        (";", "SELECT"),
+    ]);
+}
+
 /// Only queries are supported.
 #[test]
 fn other_statements() {
@@ -160,6 +189,19 @@ fn other_statements() {
     ]);
 }
 
+/// Errors have the place in the query.
+#[test]
+fn error_location() {
+    assert_invalid(&[
+        ("SELECT a\nFROM t\n  WHERE a >", "found: EOF"),
+        (
+            "SELECT a\nFROM t\n  WHERE > 1",
+            "found: > at Line: 3, Column: 9",
+        ),
+        ("SELECT a\nFROM t\n  WHERE a", "at Line: 3, Column: 9"),
+    ]);
+}
+
 #[test]
 fn recursion_limit() {
     let query = "SELECT ((a)) FROM t";
@@ -170,6 +212,24 @@ fn recursion_limit() {
     );
 }
 
+/// Queries nested as deep as allowed are parsed without a stack overflow.
+#[test]
+fn nesting_within_limit() {
+    const N: usize = RECURSION_LIMIT;
+    for query in [
+        format!("SELECT {}1{} FROM t", "(".repeat(N), ")".repeat(N)),
+        format!(
+            "SELECT a FROM t WHERE {}a = 1{}",
+            "(".repeat(N),
+            ")".repeat(N)
+        ),
+    ] {
+        if let Err(err) = parse_adql(&query, options(AdqlVersion::V2_1), RECURSION_LIMIT) {
+            panic!("{query}: {err}");
+        }
+    }
+}
+
 /// Long chains are not nested, but their number of operators is limited.
 #[test]
 fn long_chains() {
@@ -177,6 +237,8 @@ fn long_chains() {
         ("SELECT 1 {} FROM t", "+ 1 ", 1),
         ("SELECT 1 {} FROM t", "* 1 ", 1),
         ("SELECT a {} FROM t", "|| a ", 1),
+        ("SELECT a FROM t WHERE a = 0 {}", "OR a = 1 ", 1),
+        ("SELECT a FROM t WHERE a = 0 {}", "AND a = 1 ", 1),
         ("SELECT a FROM t {}", ", t ", 1),
     ] {
         let chain = |n| query.replace("{}", &operation.repeat(n));

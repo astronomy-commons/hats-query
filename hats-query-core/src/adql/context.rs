@@ -1,40 +1,19 @@
-//! ADQL query parsing.
+//! Planning of ADQL queries with DataFusion.
 //!
 //! [`AdqlDialect`] is an sqlparser dialect used with DataFusion's SQL parser. It is a minimal
 //! implementation for now: besides identifiers, it relies on sqlparser defaults, so it still
 //! accepts non-ADQL syntax (e.g. `LIMIT`), reserves non-ADQL keywords, and doesn't support
 //! some ADQL syntax.
 
-use crate::adql::top::TopToLimit;
+use super::dialect::AdqlDialect;
+use super::top::TopToLimit;
 use datafusion::common::{Result as DFResult, not_impl_err, plan_err};
 use datafusion::execution::SessionState;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::*;
 use datafusion::sql::parser::{DFParserBuilder, Statement};
 use datafusion::sql::sqlparser::ast::VisitMut;
-use datafusion::sql::sqlparser::dialect::Dialect;
 use std::ops::ControlFlow;
-
-/// sqlparser dialect for ADQL 2.1
-#[derive(Debug, Default)]
-pub(crate) struct AdqlDialect;
-
-impl Dialect for AdqlDialect {
-    /// ADQL 2.1 Section 2.1.3: delimited identifiers are enclosed in double quotes only
-    fn is_delimited_identifier_start(&self, ch: char) -> bool {
-        ch == '"'
-    }
-
-    /// ADQL 2.1 Section 2.1.3: regular identifiers start with a Latin letter
-    fn is_identifier_start(&self, ch: char) -> bool {
-        ch.is_ascii_alphabetic()
-    }
-
-    /// ADQL 2.1 Section 2.1.3: regular identifiers consist of Latin letters, digits and underscores
-    fn is_identifier_part(&self, ch: char) -> bool {
-        ch.is_ascii_alphanumeric() || ch == '_'
-    }
-}
 
 /// Parses a single ADQL query into a statement.
 fn parse_adql(state: &SessionState, query: &str) -> DFResult<Statement> {
@@ -93,5 +72,5 @@ impl AdqlContext for SessionContext {
 }
 
 #[cfg(test)]
-#[path = "parser_tests.rs"]
+#[path = "context_tests.rs"]
 mod tests;

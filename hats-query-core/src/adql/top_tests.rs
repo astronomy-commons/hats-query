@@ -1,7 +1,7 @@
 //! Unit tests of [`crate::adql::top`].
 
 use super::*;
-use crate::adql::parser::AdqlDialect;
+use crate::adql::dialect::AdqlDialect;
 use datafusion::sql::sqlparser::ast::VisitMut;
 use datafusion::sql::sqlparser::parser::Parser;
 

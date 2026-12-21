@@ -1,12 +1,12 @@
 //! ADQL identifiers.
 
-use super::parser::AdqlDialect;
+use super::dialect::{is_identifier_part, is_identifier_start};
+use super::version::AdqlVersion;
 use datafusion::common::{DataFusionError, Result as DFResult, TableReference};
-use datafusion::sql::sqlparser::dialect::Dialect;
 use std::borrow::Cow;
 
-/// ADQL 2.1 Section 2.1.3 "SQL reserved keywords", without END-EXEC, which can't be an
-/// identifier anyway. Sorted for binary search.
+/// ADQL 2.1 Section 2.1.3 "SQL reserved keywords", the same in ADQL 2.0. Without END-EXEC, which
+/// can't be an identifier anyway.
 const SQL_RESERVED_KEYWORDS: &[&str] = &[
     "ABSOLUTE",
     "ACTION",
@@ -235,7 +235,8 @@ const SQL_RESERVED_KEYWORDS: &[&str] = &[
     "ZONE",
 ];
 
-/// ADQL 2.1 Section 2.1.4 "ADQL reserved keywords". Sorted for binary search.
+/// "ADQL reserved keywords" of ADQL 2.0: Section 2.1.2 and the geometrical functions of Section
+/// 2.4.1, all reserved in ADQL 2.1 too.
 const ADQL_RESERVED_KEYWORDS: &[&str] = &[
     "ABS",
     "ACOS",
@@ -243,7 +244,6 @@ const ADQL_RESERVED_KEYWORDS: &[&str] = &[
     "ASIN",
     "ATAN",
     "ATAN2",
-    "BIGINT",
     "BOX",
     "CEILING",
     "CENTROID",
@@ -253,18 +253,14 @@ const ADQL_RESERVED_KEYWORDS: &[&str] = &[
     "COORD2",
     "COORDSYS",
     "COS",
-    "COT",
     "DEGREES",
     "DISTANCE",
     "EXP",
     "FLOOR",
-    "ILIKE",
     "INTERSECTS",
-    "IN_UNIT",
     "LOG",
     "LOG10",
     "MOD",
-    "OFFSET",
     "PI",
     "POINT",
     "POLYGON",
@@ -278,6 +274,16 @@ const ADQL_RESERVED_KEYWORDS: &[&str] = &[
     "TAN",
     "TOP",
     "TRUNCATE",
+];
+
+/// Keywords of ADQL 2.1 Section 2.1.4 "ADQL reserved keywords" which ADQL 2.0 doesn't reserve.
+const ADQL21_RESERVED_KEYWORDS: &[&str] = &["BIGINT", "COT", "ILIKE", "IN_UNIT", "OFFSET"];
+
+/// All lists of reserved keywords with the version of ADQL they are reserved since.
+const RESERVED_KEYWORDS: &[(AdqlVersion, &[&str])] = &[
+    (AdqlVersion::V2_0, SQL_RESERVED_KEYWORDS),
+    (AdqlVersion::V2_0, ADQL_RESERVED_KEYWORDS),
+    (AdqlVersion::V2_1, ADQL21_RESERVED_KEYWORDS),
 ];
 
 /// Returns the name as it must be written in ADQL queries.
@@ -309,30 +315,22 @@ pub(crate) fn schema_of(table_name: &str) -> DFResult<String> {
 
 /// Whether `name` can be written in ADQL queries without double quotes, in any letter case.
 ///
-/// See ADQL 2.1 Section 2.1.3: a regular identifier starts with a Latin letter, has only Latin
+/// See ADQL 2.1 Section 2.1.5: a regular identifier starts with a Latin letter, has only Latin
 /// letters, digits and underscores, and is not a reserved keyword.
 pub(crate) fn is_regular_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|ch| AdqlDialect.is_identifier_start(ch))
-        && chars.all(|ch| AdqlDialect.is_identifier_part(ch))
-        && !is_reserved_keyword(name)
+    name.starts_with(is_identifier_start)
+        && name.chars().all(is_identifier_part)
+        && !is_reserved_keyword(name, AdqlVersion::default())
 }
 
-/// Case-insensitive lookup in the reserved keyword lists.
-fn is_reserved_keyword(name: &str) -> bool {
-    [SQL_RESERVED_KEYWORDS, ADQL_RESERVED_KEYWORDS]
-        .iter()
-        .any(|keywords| {
-            keywords
-                .binary_search_by(|keyword| {
-                    keyword
-                        .bytes()
-                        .cmp(name.bytes().map(|b| b.to_ascii_uppercase()))
-                })
-                .is_ok()
-        })
+/// Whether `name` is a reserved keyword in the given version of ADQL, in any letter case.
+pub(super) fn is_reserved_keyword(name: &str, version: AdqlVersion) -> bool {
+    RESERVED_KEYWORDS.iter().any(|&(since, keywords)| {
+        version >= since
+            && keywords
+                .iter()
+                .any(|keyword| keyword.eq_ignore_ascii_case(name))
+    })
 }
 
 #[cfg(test)]

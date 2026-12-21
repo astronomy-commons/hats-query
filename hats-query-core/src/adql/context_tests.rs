@@ -1,4 +1,4 @@
-//! Unit tests of [`crate::adql::parser`].
+//! Unit tests of [`crate::adql::context`].
 
 use super::*;
 

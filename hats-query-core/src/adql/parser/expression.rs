@@ -39,21 +39,36 @@ pub(super) enum ExpressionKind {
     Geometry,
 }
 
+// Kinds are matched exhaustively, so a new one is placed in each of them.
 impl ExpressionKind {
     /// Whether it is allowed as `<numeric_value_expression>`.
     pub(super) fn is_numeric(self) -> bool {
-        matches!(
-            self,
-            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::Numeric
-        )
+        match self {
+            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::Numeric => {
+                true
+            }
+            Self::Condition
+            | Self::Null
+            | Self::String
+            | Self::Point
+            | Self::Centroid
+            | Self::Geometry => false,
+        }
     }
 
     /// Whether it is allowed as `<string_value_expression>`.
     pub(super) fn is_string(self) -> bool {
-        matches!(
-            self,
-            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::String
-        )
+        match self {
+            Self::Column | Self::Literal | Self::Primary | Self::UserFunction | Self::String => {
+                true
+            }
+            Self::Condition
+            | Self::Null
+            | Self::Numeric
+            | Self::Point
+            | Self::Centroid
+            | Self::Geometry => false,
+        }
     }
 
     /// Whether it is allowed as `<geometry_value_expression>`.
@@ -66,7 +81,7 @@ impl ExpressionKind {
             | Self::Centroid
             | Self::Geometry => true,
             Self::UserFunction => version >= AdqlVersion::V2_1,
-            _ => false,
+            Self::Condition | Self::Null | Self::Numeric | Self::String => false,
         }
     }
 
@@ -78,7 +93,12 @@ impl ExpressionKind {
         match self {
             Self::Column | Self::Point => true,
             Self::Primary | Self::UserFunction | Self::Centroid => version >= AdqlVersion::V2_1,
-            _ => false,
+            Self::Condition
+            | Self::Null
+            | Self::Literal
+            | Self::Numeric
+            | Self::String
+            | Self::Geometry => false,
         }
     }
 
@@ -188,7 +208,7 @@ impl Expression {
 
     /// Whether it is an `<unsigned_decimal>`.
     pub(super) fn is_unsigned_integer(&self) -> bool {
-        is_unsigned_integer(&self.expr)
+        is_unsigned_integer_literal(&self.expr)
     }
 
     /// Whether it is a `<signed_integer>`.
@@ -197,8 +217,8 @@ impl Expression {
             Expr::UnaryOp {
                 op: UnaryOperator::Plus | UnaryOperator::Minus,
                 expr,
-            } => is_unsigned_integer(expr),
-            expr => is_unsigned_integer(expr),
+            } => is_unsigned_integer_literal(expr),
+            expr => is_unsigned_integer_literal(expr),
         }
     }
 
@@ -217,7 +237,8 @@ impl Expression {
     }
 }
 
-fn is_unsigned_integer(expr: &Expr) -> bool {
+/// Whether the expression is an `<unsigned_decimal>` literal.
+pub(in crate::adql) fn is_unsigned_integer_literal(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::Value(ValueWithSpan {

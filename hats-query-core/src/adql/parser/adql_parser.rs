@@ -198,6 +198,7 @@ impl AdqlParser {
     }
 
     /// Consumes the next token if `operator` returns something for it.
+    #[must_use]
     pub(super) fn consume_operator<Op>(
         &mut self,
         operator: impl FnOnce(&Token) -> Option<Op>,

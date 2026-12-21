@@ -34,3 +34,10 @@ fn capabilities() {
     );
     assert_eq!(AdqlFeature::InUnit.name(), "IN_UNIT");
 }
+
+#[test]
+fn debug() {
+    let features = AdqlFeatures::of(&[AdqlFeature::Offset, AdqlFeature::Area]);
+    assert_eq!(format!("{features:?}"), r#"{"AREA", "OFFSET"}"#);
+    assert_eq!(format!("{:?}", AdqlFeatures::NONE), "{}");
+}

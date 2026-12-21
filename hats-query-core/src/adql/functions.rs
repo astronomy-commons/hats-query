@@ -144,13 +144,19 @@ impl StandardFunction {
     }
 }
 
-// Names of the functions are reserved, so they can't be names of anything else, and a function of
-// an optional feature has the name and the version of the feature.
+// Names of the functions are reserved in the versions of ADQL which have them, so they are never
+// names of anything else there, but ADQL 2.0 has COT without reserving it. A function of an
+// optional feature has the name and the version of the feature.
 const _: () = {
     let mut i = 0;
     while i < StandardFunction::ALL.len() {
         let function = StandardFunction::ALL[i];
-        assert!(reserved_since(function.name()).is_some());
+        match reserved_since(function.name()) {
+            Some(since) => assert!(
+                since as u8 <= function.since() as u8 || matches!(function, StandardFunction::Cot)
+            ),
+            None => panic!("the name of the function is not reserved"),
+        }
         if let Some(feature) = function.feature() {
             assert!(function.name().eq_ignore_ascii_case(feature.name()));
             assert!(function.since() as u8 == feature.since() as u8);

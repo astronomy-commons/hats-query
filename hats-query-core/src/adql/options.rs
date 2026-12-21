@@ -16,7 +16,8 @@ pub struct AdqlOptions {
     ///
     /// By the standard their names SHOULD have a prefix, so a function which is neither defined by
     /// the standard nor has one of these prefixes is an error. It also means that DataFusion's own
-    /// functions, which are not a part of ADQL, can't be called.
+    /// functions, which are not a part of ADQL, can't be called, unless their names have one of
+    /// the prefixes.
     pub function_prefixes: &'static [FunctionPrefix],
     pub limits: AdqlLimits,
 }

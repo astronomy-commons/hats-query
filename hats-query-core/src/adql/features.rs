@@ -123,8 +123,20 @@ const _: () = {
 };
 
 /// A set of optional features.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AdqlFeatures(u32);
+
+/// Names of the features in the set.
+impl std::fmt::Debug for AdqlFeatures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let features = AdqlFeature::ALL
+            .iter()
+            .filter(|&&feature| self.contains(feature));
+        f.debug_set()
+            .entries(features.map(|feature| feature.name()))
+            .finish()
+    }
+}
 
 const _: () = assert!(AdqlFeature::ALL.len() <= u32::BITS as usize);
 

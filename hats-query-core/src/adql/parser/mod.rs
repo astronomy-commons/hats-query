@@ -6,7 +6,8 @@
 //!
 //! Methods are named after the grammar rules they parse, differences between versions of the
 //! standard are found by [`AdqlParser::since`](adql_parser::AdqlParser::since) and
-//! [`AdqlParser::require`](adql_parser::AdqlParser::require).
+//! [`AdqlParser::require`](adql_parser::AdqlParser::require), optional features are checked by
+//! [`AdqlParser::require_feature`](adql_parser::AdqlParser::require_feature).
 //!
 //! The parser knows the functions defined by the standard with their arguments. User defined
 //! functions must have a prefix, which is a SHOULD of Section 4.3.1, the allowed ones are given in
@@ -38,3 +39,4 @@ mod table;
 mod tokens;
 
 pub(super) use adql_parser::{error_at, parse_adql};
+pub(super) use expression::is_unsigned_integer_literal;

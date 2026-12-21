@@ -20,6 +20,8 @@ async fn adql_query_to_plan(
     let mut query = parse_adql(query, options)?;
     lower(&mut query)?;
     let statement = Statement::Statement(Box::new(SqlStatement::Query(Box::new(query))));
+    // TODO: ADQL allows repeated names of output columns, like `SELECT a, a FROM t`, but
+    // DataFusion requires unique ones
     let plan = state.statement_to_plan(statement).await?;
     // The ADQL grammar has nothing but queries, this is an additional safety check
     SQLOptions::new()

@@ -72,6 +72,7 @@ impl Tokens {
     }
 
     /// Consumes the next token if it is the given one, returns whether it is.
+    #[must_use]
     pub(super) fn consume(&mut self, token: &Token) -> bool {
         let consumed = self.peek().token == *token;
         if consumed {
@@ -108,6 +109,7 @@ impl Tokens {
     }
 
     /// Consumes the next token if it is the given keyword, returns whether it is.
+    #[must_use]
     pub(super) fn consume_keyword(&mut self, keyword: ReservedKeyword) -> bool {
         let consumed = self.peek_keyword(keyword);
         if consumed {
@@ -120,6 +122,7 @@ impl Tokens {
     /// reserved in the version of the query, returns whether it is.
     ///
     /// It is for errors about keywords of later versions, which may be names in the query.
+    #[must_use]
     pub(super) fn consume_word(&mut self, expected: &str) -> bool {
         let consumed = matches!(
             &self.peek().token,

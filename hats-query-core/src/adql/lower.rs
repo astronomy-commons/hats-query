@@ -1,9 +1,9 @@
 //! Changes of the syntax tree of an ADQL query, so DataFusion plans it as ADQL means it.
 //!
-//! The parser returns the syntax tree as SQL means it, these are the places where DataFusion
-//! doesn't follow SQL.
+//! The parser returns the meaning of the query in the syntax tree of SQL, these are the places
+//! where DataFusion plans the tree in another way, or can't plan it right yet.
 
-use crate::adql::parser::error_at;
+use crate::adql::parser::{error_at, is_unsigned_integer_literal};
 use datafusion::sql::sqlparser::ast::{
     CastKind, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
     FunctionArguments, GroupByExpr, Ident, Join, JoinConstraint, JoinOperator, LimitClause,
@@ -37,7 +37,7 @@ impl VisitorMut for Lowering {
             && let OrderByKind::Expressions(terms) = &mut order_by.kind
         {
             for term in terms {
-                if !is_unsigned_integer(&term.expr) {
+                if !is_unsigned_integer_literal(&term.expr) {
                     cast_numeric_constant(&mut term.expr);
                 }
             }
@@ -217,16 +217,6 @@ fn cast_numeric_constant(expr: &mut Expr) {
         data_type: DataType::DoublePrecision,
         format: None,
     };
-}
-
-fn is_unsigned_integer(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Value(ValueWithSpan {
-            value: Value::Number(number, _),
-            ..
-        }) if number.bytes().all(|byte| byte.is_ascii_digit())
-    )
 }
 
 /// DataFusion has no larger numbers of rows than `i64::MAX`.

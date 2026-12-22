@@ -1,21 +1,67 @@
 # hats-query Development Guide
 
-This document provides a guide for contributing to the development of this project, and can include information such as design principles, core abstractions, API conventions, development workflow, and best-practices.
+## Design Goals
 
-## Design Goals and North Stars
-**CRITICAL: Always keep these design principles in mind when making changes to the project.**
+- **Correctness comes first.** Test behavior thoroughly. Document any approximations and explain their impact to users.
+- **Design for performance.** Consider CPU time, memory use and I/O for the expected workload.
+  Look for simple changes that reduce these costs. Do not sacrifice performance for minor implementation
+  conveniences.
+- **Keep code modular and APIs consistent.** Common tasks should need little setup. Let users compose the same
+  APIs for complex tasks.
 
-**Correctness is the Top Priority.** The code should include thorough tests. Any approximations should be clearly documented and communicated to the user.
+## Rust Coding Principles
 
-**Code should be modular and use a few consistent APIs.**
+### Use idiomatic Rust
 
-**Make Easy Things Easy, Hard Things Possible.** Common use cases should require minimal configuration or set up, but users should also be able to perform complex work.
+Prefer standard Rust idioms, the standard library and widely used crates. Check existing dependencies first.
+Use the structured APIs they provide. For example, [`TopToLimit`](hats-query-core/src/adql/top.rs) rewrites
+the parsed syntax tree, so a quoted string containing `TOP` stays intact.
 
-**Code should follow a standard format** with automatic formatting supported by `ruff`.
+Parse external text once at the boundary with `FromStr`, `TryFrom` or Serde. Avoid passing sets of string
+constants between modules or repeatedly parsing formatted output. For example,
+[`ResponseFormat`](hats-query-core/src/tap/query_params.rs) accepts several spellings for VOTable.
+Downstream code only needs to handle the enum variant.
 
-**Code should be documented.** Docstrings should provide sufficient API information, such as parameter explanations, for users to understand the code.
+Use absolute import paths everywhere (`crate::` for local items and the crate name for external items).
+The only exception is `use super::*;` in unit tests to import the module under test.
 
+### Make dependencies explicit
 
+Avoid designs that require developers to remember which pieces of code must change together. For example,
+derive column names and types from one schema instead of maintaining parallel lists. Tests can catch some
+mismatches, but passing tests do not remove the hidden dependency.
+
+Use Rust's type system to catch mistakes at compile time. Use newtypes to distinguish values that are easy to
+swap, private fields and checked constructors to enforce invariants, and exhaustive matches so the compiler
+flags missing cases when a variant is added.
+
+If hidden coupling is unavoidable, keep both sides next to each other in one module and document what must
+stay in sync. The only exception is a Python wrapper around Rust code. Put the wrapper in a dedicated Python
+module under `hats-query-python/python/hats_query/` and import the wrapped symbols explicitly from `._extension`.
+
+### Write safe, panic-free code
+
+- Do not write `unsafe` Rust.
+- Production code must handle failures without panicking. Return `Result` and propagate errors with `?`.
+  Watch for implicit panics such as indexing a slice with an unchecked offset.
+- Prefer `match`, `if let` or `let ... else` when handling optional or fallible values. Use `unwrap()` or
+  `expect()` only when a preceding check in the same code path guarantees success. A `debug_assert!` alone
+  cannot provide that guarantee in release builds.
+- Consider a panic only if corrupt configuration prevents the server from starting. Even then,
+  prefer returning an error from `main` with the configuration path and cause. Keep configuration parsing fallible
+  so library and Python callers can handle the error.
+- Preserve error types and causes until the server or Python bindings translate them into responses or exceptions.
+  Choose the translation by matching error variants. Never parse an error message to decide how to handle it.
+
+## Documentation
+
+Use Rust doc comments and Python docstrings to explain the inputs, results and failure modes of public APIs.
+When a protocol rule drives a non-obvious decision, cite the specification version and section near the code.
+
+## Preparing Changes for Review
+
+- Keep each change focused. For a bug fix, add a regression test that fails before the fix and exercises the
+  behavior through the affected API.
 
 ## Common Commands
 

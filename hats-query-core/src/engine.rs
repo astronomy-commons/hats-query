@@ -1,6 +1,8 @@
 //! The query engine over the mounted HATS catalogs.
 
-use crate::adql::{AdqlContext as _, register_adql};
+use crate::adql::{
+    AdqlContext as _, AdqlLimits, AdqlOptions, AdqlVersion, IMPLEMENTED_FEATURES, register_adql,
+};
 use crate::configuration::{MountConfig, TapTableConfig};
 use crate::hats::HatsTableProvider;
 use crate::store::{Location, Storage};
@@ -26,6 +28,21 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// What ADQL queries of the service may have.
+    ///
+    /// There are no user defined functions yet. The limits keep the parser and the planner within
+    /// the 2 MiB stack of a Tokio worker, unit tests of ADQL check them.
+    pub const ADQL_OPTIONS: AdqlOptions = AdqlOptions {
+        version: AdqlVersion::V2_1,
+        features: IMPLEMENTED_FEATURES,
+        function_prefixes: &[],
+        limits: AdqlLimits {
+            max_length: 64 * 1024,
+            max_nesting: 51,
+            max_operations: 100,
+        },
+    };
+
     /// Builds an engine serving the `tables` stored in the `mounts`.
     pub fn new(mounts: Vec<MountConfig>, tables: Vec<TapTableConfig>) -> DFResult<Self> {
         let storage = Storage::from_mount_configs(mounts)?;
@@ -57,7 +74,12 @@ impl Engine {
 
     /// Plans an ADQL query, returns the stream of its results.
     pub async fn query(&self, adql: &str) -> DFResult<SendableRecordBatchStream> {
-        self.ctx().await?.adql(adql).await?.execute_stream().await
+        self.ctx()
+            .await?
+            .adql(adql, Self::ADQL_OPTIONS)
+            .await?
+            .execute_stream()
+            .await
     }
 
     /// Reads the whole object at `path`, a server path inside the mounts.

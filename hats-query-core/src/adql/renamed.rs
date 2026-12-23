@@ -1,4 +1,4 @@
-//! Scalar UDF registered under a different name.
+//! Scalar UDF registered under a different name, and maybe with a different signature.
 
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use datafusion::prelude::*;
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Renamed {
     name: String,
+    signature: Signature,
     inner: Arc<ScalarUDF>,
 }
 
@@ -26,12 +27,18 @@ impl Renamed {
     pub(crate) fn new(name: impl Into<String>, inner: Arc<ScalarUDF>) -> Self {
         Self {
             name: name.into(),
+            signature: inner.signature().clone(),
             inner,
         }
     }
+
+    /// Arguments are coerced to the types of the signature, which `inner` must accept.
+    pub(crate) fn with_signature(self, signature: Signature) -> Self {
+        Self { signature, ..self }
+    }
 }
 
-// Mirrors DataFusion's private AliasedScalarUDFImpl, except for the name, aliases, and
+// Mirrors DataFusion's private AliasedScalarUDFImpl, except for the name, aliases, signature and
 // schema_name, which uses our name the same way as the trait default does.
 #[warn(clippy::missing_trait_methods)] // Delegates, so it should implement every trait method
 impl ScalarUDFImpl for Renamed {
@@ -52,7 +59,7 @@ impl ScalarUDFImpl for Renamed {
     }
 
     fn signature(&self) -> &Signature {
-        self.inner.signature()
+        &self.signature
     }
 
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {

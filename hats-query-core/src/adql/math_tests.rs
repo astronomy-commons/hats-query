@@ -29,7 +29,7 @@ async fn check_function_two_args(ctx: &SessionContext, func: &str) -> DFResult<f
 #[tokio::test]
 async fn check_function_exists() {
     let ctx = SessionContext::new();
-    super::register_math_udfs(&ctx);
+    crate::adql::register_adql(&ctx);
 
     let functions_no_args = ["PI", "RAND"];
     for func in functions_no_args {
@@ -62,7 +62,7 @@ async fn check_function_exists() {
 #[tokio::test]
 async fn check_log_is_natural_log() {
     let ctx = SessionContext::new();
-    super::register_math_udfs(&ctx);
+    crate::adql::register_adql(&ctx);
 
     let log_2_actual = check_function_one_arg(&ctx, "LOG").await.unwrap();
     let ln_2_expected = 2.0f64.ln();

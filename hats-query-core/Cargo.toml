@@ -19,6 +19,8 @@ mime = "0.3"
 moka = { version = "0.12", default-features = false, features = ["future"] }
 object_store_opendal.workspace = true
 opendal.workspace = true
+# The same crate protects DataFusion and sqlparser from stack overflows, see their "recursive_protection" features
+recursive = "0.1"
 serde = { version = "1", features = ["derive"] }
 thiserror = { version = "2", default-features = false }
 tokio = { workspace = true, features = ["sync"] }

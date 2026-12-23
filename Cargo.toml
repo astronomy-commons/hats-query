@@ -15,7 +15,7 @@ repository = "https://github.com/astronomy-commons/hats-query"
 arrow-pyarrow = "60"
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false }
-datafusion = { version = "56", default-features = false, features = ["compression", "parquet", "sql"] }
+datafusion = { version = "56", default-features = false, features = ["compression", "parquet", "recursive_protection", "sql"] }
 # Must match the "futures" version used by datafusion
 futures-util = "0.3"
 hats-query-core = { path = "hats-query-core", version = "0.0.0" }

@@ -10,6 +10,7 @@ use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::prelude::*;
 use futures_util::StreamExt as _;
 use futures_util::future;
+use hats_query_core::Engine;
 use hats_query_core::adql::{AdqlContext as _, register_adql};
 use pyo3::prelude::*;
 use pyo3_async_runtimes::tokio::future_into_py;
@@ -118,7 +119,7 @@ impl ParquetRecordBatchIterator {
 
         ctx.register_parquet(table_name, &args.path, ParquetReadOptions::new())
             .await?;
-        let df = ctx.adql(sql).await?;
+        let df = ctx.adql(sql, Engine::ADQL_OPTIONS).await?;
 
         let schema = df.schema().inner().clone();
 

@@ -3,12 +3,6 @@
 use super::*;
 
 #[test]
-fn keywords_are_sorted() {
-    assert!(SQL_RESERVED_KEYWORDS.is_sorted());
-    assert!(ADQL_RESERVED_KEYWORDS.is_sorted());
-}
-
-#[test]
 fn schema_of_unqualified() {
     assert!(schema_of("unqualified").is_err());
 }
@@ -81,8 +75,13 @@ fn regular_identifiers() {
 }
 
 #[test]
-fn not_reserved() {
-    for name in ["coord", "intersects12", "value_", "sizes"] {
-        assert!(!is_reserved_keyword(name), "{name}");
+fn folded() {
+    for name in ["a", "a_1", "ä", "a-Ä", "", "\"a\""] {
+        assert!(is_folded(name), "{name}");
+        assert_eq!(fold_regular_identifier(name), name);
+    }
+    for name in ["A", "a_B", "Ab"] {
+        assert!(!is_folded(name), "{name}");
+        assert_ne!(fold_regular_identifier(name), name);
     }
 }

@@ -1,6 +1,6 @@
 //! Parameters of TAP queries, see TAP 1.1 section 2.7 and DALI 1.1 section 3.
 
-use crate::adql::is_regular_identifier;
+use crate::adql::{fold_regular_identifier, is_regular_identifier};
 use mime::Mime;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -183,7 +183,10 @@ impl TapQueryParamsBuilder {
     ///
     /// Returns an error if a table with the same case-insensitive name is already added.
     fn upload(&mut self, upload: Upload) -> Result<(), TapQueryParamsError> {
-        match self.uploads.entry(upload.table_name.to_ascii_lowercase()) {
+        match self
+            .uploads
+            .entry(fold_regular_identifier(&upload.table_name))
+        {
             Entry::Occupied(_) => Err(TapQueryParamsError::DuplicateUpload(upload.table_name)),
             Entry::Vacant(entry) => {
                 entry.insert(upload);

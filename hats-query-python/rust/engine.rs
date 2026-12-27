@@ -1,13 +1,11 @@
-use crate::exceptions::datafusion_error_to_py_exception;
+use crate::error::{InvalidArgumentSnafu, PythonError, PythonResult, UnknownFormatSnafu};
 use crate::output::{PyAsyncRecordBatchIterator, RecordBatchIterator, SyncableRecordBatchStream};
 use arrow_pyarrow::{PyArrowType, Table};
 use async_trait::async_trait;
-use datafusion::common::{DataFusionError, Result as DFResult};
 use datafusion::physical_plan::common::collect;
 use hats_query_core::Engine;
 use hats_query_core::arrow_votable::write_votable;
 use hats_query_core::configuration::{MountConfig, TapTableConfig};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use pyo3_async_runtimes::tokio::{future_into_py, get_runtime};
@@ -38,19 +36,35 @@ impl PyEngine {
             .iter()
             .map(|(path, source)| {
                 let path: String = path.extract()?;
-                MountConfig::new(&path, source.extract()?, &base_dir)
-                    .map_err(|err| PyValueError::new_err(format!("mount {path}: {err}")))
+                let config =
+                    MountConfig::new(&path, source.extract()?, &base_dir).map_err(|message| {
+                        InvalidArgumentSnafu {
+                            argument: "mount",
+                            name: &path,
+                            message,
+                        }
+                        .build()
+                    })?;
+                Ok(config)
             })
             .collect::<PyResult<_>>()?;
         let tables = tables
             .iter()
             .map(|(name, path)| {
                 let name: String = name.extract()?;
-                TapTableConfig::new(name.clone(), &path.extract::<String>()?)
-                    .map_err(|err| PyValueError::new_err(format!("table {name}: {err}")))
+                let config = TapTableConfig::new(name.clone(), &path.extract::<String>()?)
+                    .map_err(|message| {
+                        InvalidArgumentSnafu {
+                            argument: "table",
+                            name: &name,
+                            message,
+                        }
+                        .build()
+                    })?;
+                Ok(config)
             })
             .collect::<PyResult<_>>()?;
-        let engine = Engine::new(mounts, tables).map_err(datafusion_error_to_py_exception)?;
+        let engine = Engine::new(mounts, tables).map_err(PythonError::from)?;
         Ok(Self {
             inner: Arc::new(engine),
         })
@@ -70,10 +84,10 @@ impl PyEngine {
     fn read_bytes<'py>(&self, py: Python<'py>, path: String) -> PyResult<Bound<'py, PyAny>> {
         let engine = self.inner.clone();
         future_into_py(py, async move {
-            engine
+            Ok(engine
                 .read_bytes(&path.into())
                 .await
-                .map_err(datafusion_error_to_py_exception)
+                .map_err(PythonError::from)?)
         })
     }
 
@@ -97,37 +111,31 @@ impl PyEngine {
     fn query<'py>(&self, py: Python<'py>, adql: &str, format: &str) -> PyResult<Bound<'py, PyAny>> {
         let engine = &self.inner;
         // Schema and record batches of the results
-        let results = || {
+        let results = || -> PythonResult<_> {
             get_runtime().block_on(async {
                 let stream = engine.query(adql).await?;
                 let schema = stream.schema();
-                Ok::<_, DataFusionError>((schema, collect(stream).await?))
+                Ok((schema, collect(stream).await?))
             })
         };
         match format {
             "arrow" => {
-                let table = py
-                    .detach(|| -> DFResult<_> {
-                        let (schema, batches) = results()?;
-                        Ok(Table::try_new(batches, schema)?)
-                    })
-                    .map_err(datafusion_error_to_py_exception)?;
+                let table = py.detach(|| -> PythonResult<_> {
+                    let (schema, batches) = results()?;
+                    Ok(Table::try_new(batches, schema)?)
+                })?;
                 PyArrowType(table).into_pyobject(py)
             }
             "votable" => {
-                let document = py
-                    .detach(|| -> DFResult<_> {
-                        let (schema, batches) = results()?;
-                        let mut document = Vec::new();
-                        write_votable(&schema, &batches, &mut document)?;
-                        Ok(document)
-                    })
-                    .map_err(datafusion_error_to_py_exception)?;
+                let document = py.detach(|| -> PythonResult<_> {
+                    let (schema, batches) = results()?;
+                    let mut document = Vec::new();
+                    write_votable(&schema, &batches, &mut document)?;
+                    Ok(document)
+                })?;
                 Ok(PyBytes::new(py, &document).into_any())
             }
-            _ => Err(PyValueError::new_err(format!(
-                "Unknown format '{format}', expected 'arrow' or 'votable'"
-            ))),
+            _ => Err(UnknownFormatSnafu { format }.build().into()),
         }
     }
 
@@ -164,7 +172,7 @@ struct QueryRecordBatchIterator {
 
 #[async_trait]
 impl RecordBatchIterator for QueryRecordBatchIterator {
-    async fn get_stream(&self) -> DFResult<&SyncableRecordBatchStream> {
+    async fn get_stream(&self) -> PythonResult<&SyncableRecordBatchStream> {
         self.stream
             .get_or_try_init(async || Ok(Mutex::new(self.engine.query(&self.adql).await?)))
             .await

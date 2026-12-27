@@ -1,7 +1,9 @@
 use crate::tables::{NamedTable, TableMetadata, TableSet, TableSource};
+use crate::tap::TapResult;
+use crate::tap::error::{BuildTapSchemaTableSnafu, NotTapSchemaTableSnafu};
 use datafusion::arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
-use datafusion::common::{DataFusionError, Result as DFResult};
+use snafu::ResultExt as _;
 use std::sync::{Arc, LazyLock};
 
 pub const TAP_SCHEMA: &str = "TAP_SCHEMA";
@@ -50,7 +52,7 @@ pub struct TapSchema {
 
 impl TapSchema {
     /// Builds TAP_SCHEMA describing the `tables`, which should include the TAP_SCHEMA tables.
-    pub fn new(tables: &TableSet) -> DFResult<Self> {
+    pub fn new(tables: &TableSet) -> TapResult<Self> {
         Ok(Self {
             schemas: schemas_table(tables)?,
             tables: tables_table(tables)?,
@@ -63,16 +65,14 @@ impl TapSchema {
     /// Rows of the TAP_SCHEMA table `name`, e.g. "TAP_SCHEMA.tables".
     ///
     /// Returns an error if `name` isn't a TAP_SCHEMA table.
-    pub fn batch(&self, name: &str) -> DFResult<&RecordBatch> {
+    pub fn batch(&self, name: &str) -> TapResult<&RecordBatch> {
         match name {
             SCHEMAS => Ok(&self.schemas),
             TABLES => Ok(&self.tables),
             COLUMNS => Ok(&self.columns),
             KEYS => Ok(&self.keys),
             KEY_COLUMNS => Ok(&self.key_columns),
-            _ => Err(DataFusionError::Internal(format!(
-                "'{name}' is not a {TAP_SCHEMA} table"
-            ))),
+            _ => NotTapSchemaTableSnafu { name }.fail(),
         }
     }
 }
@@ -90,7 +90,7 @@ pub fn is_tap_schema(schema_name: &str) -> bool {
 }
 
 /// Builds TAP_SCHEMA.schemas.
-fn schemas_table(tables: &TableSet) -> DFResult<RecordBatch> {
+fn schemas_table(tables: &TableSet) -> TapResult<RecordBatch> {
     let schema_name: Vec<_> = tables.schemas().map(|(name, _tables)| name).collect();
     let n = schema_name.len();
 
@@ -100,7 +100,8 @@ fn schemas_table(tables: &TableSet) -> DFResult<RecordBatch> {
         Arc::new(StringArray::new_null(n)),
         Arc::new(Int32Array::from_iter_values(0..n as i32)),
     ];
-    Ok(RecordBatch::try_new(Arc::new(schemas_schema()), columns)?)
+    RecordBatch::try_new(Arc::new(schemas_schema()), columns)
+        .context(BuildTapSchemaTableSnafu { table: SCHEMAS })
 }
 
 /// Schema of TAP_SCHEMA.schemas.
@@ -114,7 +115,7 @@ fn schemas_schema() -> Schema {
 }
 
 /// Builds TAP_SCHEMA.tables.
-fn tables_table(tables: &TableSet) -> DFResult<RecordBatch> {
+fn tables_table(tables: &TableSet) -> TapResult<RecordBatch> {
     let mut schema_name = Vec::new();
     let mut table_name = Vec::new();
     for (schema, schema_tables) in tables.schemas() {
@@ -133,7 +134,8 @@ fn tables_table(tables: &TableSet) -> DFResult<RecordBatch> {
         Arc::new(StringArray::new_null(n)),
         Arc::new(Int32Array::from_iter_values(0..n as i32)),
     ];
-    Ok(RecordBatch::try_new(Arc::new(tables_schema()), columns)?)
+    RecordBatch::try_new(Arc::new(tables_schema()), columns)
+        .context(BuildTapSchemaTableSnafu { table: TABLES })
 }
 
 /// Schema of TAP_SCHEMA.tables.
@@ -149,7 +151,7 @@ fn tables_schema() -> Schema {
 }
 
 /// Builds TAP_SCHEMA.columns.
-fn columns_table(tables: &TableSet) -> DFResult<RecordBatch> {
+fn columns_table(tables: &TableSet) -> TapResult<RecordBatch> {
     let mut table_name = Vec::new();
     let mut column_name = Vec::new();
     let mut datatype = Vec::new();
@@ -201,7 +203,8 @@ fn columns_table(tables: &TableSet) -> DFResult<RecordBatch> {
         Arc::new(Int32Array::from(std)),
         Arc::new(Int32Array::from(column_index)),
     ];
-    Ok(RecordBatch::try_new(Arc::new(columns_schema()), columns)?)
+    RecordBatch::try_new(Arc::new(columns_schema()), columns)
+        .context(BuildTapSchemaTableSnafu { table: COLUMNS })
 }
 
 /// Schema of TAP_SCHEMA.columns.

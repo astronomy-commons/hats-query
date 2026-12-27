@@ -1,5 +1,5 @@
-use datafusion::common::{DataFusionError, Result as DFResult};
 use moka::future::Cache;
+use std::sync::Arc;
 
 /// Lazily initialized cached value: concurrent callers share a single initialization,
 /// and a failed initialization is not cached, so it is retried on the next call.
@@ -16,14 +16,13 @@ where
         Self(Cache::new(1))
     }
 
-    pub(crate) async fn try_get_with<F, Fut>(&self, f: F) -> DFResult<T>
+    /// The cached value, or the one `f` initializes, the error is shared by concurrent callers.
+    pub(crate) async fn try_get_with<F, Fut, E>(&self, f: F) -> Result<T, Arc<E>>
     where
         F: FnOnce() -> Fut,
-        Fut: Future<Output = DFResult<T>>,
+        Fut: Future<Output = Result<T, E>>,
+        E: Send + Sync + 'static,
     {
-        self.0
-            .try_get_with((), f())
-            .await
-            .map_err(DataFusionError::Shared)
+        self.0.try_get_with((), f()).await
     }
 }

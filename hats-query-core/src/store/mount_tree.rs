@@ -1,11 +1,14 @@
 use crate::configuration::{MountConfig, MountSource};
 use crate::store::StorePath;
-use datafusion::common::Result as DFResult;
-use datafusion::error::DataFusionError;
+use crate::store::error::{
+    DuplicateMountSnafu, NoMountSnafu, NonUtf8SourceSnafu, OpenSourceSnafu, RemoteSourceSnafu,
+    StoreError, StoreUrlSnafu,
+};
 use datafusion::execution::object_store::ObjectStoreUrl;
 use datafusion::object_store::path::Path;
 use datafusion::prelude::SessionContext;
 use opendal::services;
+use snafu::{OptionExt as _, ResultExt as _};
 use std::collections::BTreeMap;
 
 /// URL scheme of the mount stores, see `mount_host` for the host.
@@ -21,7 +24,7 @@ impl MountTree {
     /// Builds the virtual file system from mount points.
     ///
     /// Returns an error if two mount points share a path or a source is unsupported.
-    pub(crate) fn from_mount_configs(mount_configs: Vec<MountConfig>) -> DFResult<Self> {
+    pub(crate) fn from_mount_configs(mount_configs: Vec<MountConfig>) -> Result<Self, StoreError> {
         let mut root = MountNode {
             mount: None,
             children: BTreeMap::new(),
@@ -38,12 +41,12 @@ impl MountTree {
                         children: BTreeMap::new(),
                     })
             });
-            if node.mount.is_some() {
-                return Err(DataFusionError::Configuration(format!(
-                    "Duplicate mount path '/{}'",
-                    mount_config.path
-                )));
-            }
+            snafu::ensure!(
+                node.mount.is_none(),
+                DuplicateMountSnafu {
+                    path: mount_config.path
+                }
+            );
             let host = mount_host(index, n_mounts, mount_config.path.as_ref());
             node.mount = Some(Mount::new(&host, &mount_config.source)?);
         }
@@ -60,7 +63,7 @@ impl MountTree {
     }
 
     /// Finds the deepest mount containing `path`, returns its store and the path inside it.
-    pub(crate) fn resolve(&self, path: &Path) -> DFResult<StorePath> {
+    pub(crate) fn resolve(&self, path: &Path) -> Result<StorePath, StoreError> {
         // The deepest mount on the path, and the number of segments in its mount path
         let (mount, depth) = path
             .into_iter()
@@ -77,9 +80,7 @@ impl MountTree {
             // Get "/" if no deeper mount was found
             .or_else(|| self.root.mount.as_ref().map(|mount| (mount, 0)))
             // If "/" has no mount either, return an error
-            .ok_or_else(|| {
-                DataFusionError::Configuration(format!("No mount found for path '{path}'"))
-            })?;
+            .context(NoMountSnafu { path: path.clone() })?;
         let rest = Path::from_iter(path.into_iter().skip(depth));
         Ok(mount.store_path(rest))
     }
@@ -145,24 +146,16 @@ struct Mount {
 
 impl Mount {
     /// Opens the object store for `source`, a local directory, with the URL "mount://{host}".
-    fn new(host: &str, source: &MountSource) -> DFResult<Self> {
+    fn new(host: &str, source: &MountSource) -> Result<Self, StoreError> {
         let root = match source {
-            MountSource::Local(path) => path.to_str().ok_or_else(|| {
-                DataFusionError::Configuration(format!(
-                    "Mount source '{}' is not valid UTF-8",
-                    path.display()
-                ))
-            })?,
-            MountSource::Remote(url) => {
-                return Err(DataFusionError::Configuration(format!(
-                    "Mount source '{url}' is not supported yet, only local directories are"
-                )));
-            }
+            MountSource::Local(path) => path.to_str().context(NonUtf8SourceSnafu { path })?,
+            MountSource::Remote(url) => return RemoteSourceSnafu { url: url.clone() }.fail(),
         };
         let opendal_operator = opendal::Operator::new(services::Fs::default().root(root))
-            .map_err(|err| DataFusionError::External(Box::new(err)))?;
+            .context(OpenSourceSnafu { root })?;
+        let url = format!("{MOUNT_SCHEME}://{host}");
         Ok(Self {
-            url: ObjectStoreUrl::parse(format!("{MOUNT_SCHEME}://{host}"))?,
+            url: ObjectStoreUrl::parse(&url).context(StoreUrlSnafu { url })?,
             opendal_operator,
         })
     }

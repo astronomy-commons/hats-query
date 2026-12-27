@@ -1,7 +1,9 @@
+mod error;
 mod logging;
 mod reposnses;
 mod routes;
 
+use crate::error::developer_details;
 use crate::routes::app_router;
 use anyhow::Context as _;
 use axum::Router;
@@ -72,11 +74,15 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// Attach `state` to `routes`, and wrap them with the middleware: request logging, the default
-/// Server header, and panics turned into 500 responses.
+/// Server header, panics turned into 500 responses, and in developer mode, details of server
+/// failures in 500 responses.
 fn app(routes: Router<AppState>, state: AppState) -> Router {
     let developer_mode = state.config.server.developer_mode;
     routes
         .with_state(state)
+        .layer(axum::middleware::map_response(move |response| {
+            developer_details(response, developer_mode)
+        }))
         .layer(CatchPanicLayer::custom(move |panic| {
             panic_response(panic, developer_mode)
         }))

@@ -1,7 +1,6 @@
-use crate::exceptions::datafusion_error_to_py_exception;
+use crate::error::{PythonError, PythonResult};
 use arrow_pyarrow::PyArrowType;
 use async_trait::async_trait;
-use datafusion::common::Result as DFResult;
 use datafusion::execution::SendableRecordBatchStream;
 use futures_util::StreamExt;
 use pyo3::prelude::*;
@@ -15,7 +14,7 @@ pub(crate) type SyncableRecordBatchStream = Mutex<SendableRecordBatchStream>;
 pub(crate) trait RecordBatchIterator: Send + Sync {
     /// Returns a reference to the underlying stream. Should initialize the stream if it doesn't
     /// exist yet.
-    async fn get_stream(&self) -> DFResult<&SyncableRecordBatchStream>;
+    async fn get_stream(&self) -> PythonResult<&SyncableRecordBatchStream>;
 }
 
 #[pyclass(name = "AsyncRecordBatchIterator")]
@@ -33,14 +32,9 @@ impl PyAsyncRecordBatchIterator {
         let inner = Arc::clone(&self.inner);
 
         future_into_py(py, async move {
-            let stream = inner
-                .get_stream()
-                .await
-                .map_err(datafusion_error_to_py_exception)?;
+            let stream = inner.get_stream().await?;
             match stream.lock().await.next().await {
-                Some(batch) => Ok(PyArrowType(
-                    batch.map_err(datafusion_error_to_py_exception)?,
-                )),
+                Some(batch) => Ok(PyArrowType(batch.map_err(PythonError::from)?)),
                 None => Err(PyErr::new::<pyo3::exceptions::PyStopAsyncIteration, _>(
                     "End of iteration",
                 )),

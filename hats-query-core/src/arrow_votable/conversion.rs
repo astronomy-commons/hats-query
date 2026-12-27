@@ -1,9 +1,10 @@
+use crate::arrow_votable::error::{Binary2Snafu, VoResult, WriteSnafu};
 use crate::arrow_votable::field::ArrowFieldVoExt as _;
 use crate::arrow_votable::record_batch::ArrowRecordBatchVoExt as _;
 use datafusion::arrow::datatypes::Schema;
 use datafusion::arrow::record_batch::RecordBatch;
-use datafusion::common::{DataFusionError, Result as DFResult};
 use itertools::Itertools as _;
+use snafu::ResultExt as _;
 use std::io::Write;
 use votable::data::Data;
 use votable::impls::mem::InMemTableDataRows;
@@ -19,7 +20,7 @@ use votable::votable::{VOTable, Version};
 pub(crate) fn record_batches_to_votable(
     schema: &Schema,
     batches: &[RecordBatch],
-) -> DFResult<VOTable<InMemTableDataRows>> {
+) -> VoResult<VOTable<InMemTableDataRows>> {
     let mut table = Table::new();
     for field in schema.fields() {
         table = table.push_field(field.vo_field()?);
@@ -28,11 +29,11 @@ pub(crate) fn record_batches_to_votable(
         .iter()
         .map(|batch| batch.vo_rows())
         .flatten_ok()
-        .collect::<DFResult<_>>()?;
+        .collect::<VoResult<_>>()?;
     let data = Data::new_empty()
         .set_tabledata(InMemTableDataRows::new(values))
         .to_binary2()
-        .map_err(|e| DataFusionError::External(Box::new(e)))?;
+        .context(Binary2Snafu)?;
     let resource = Resource::new()
         .set_type("results")
         .push_info(Info::new("QUERY_STATUS", "OK"))
@@ -44,11 +45,11 @@ pub(crate) fn record_batches_to_votable(
 ///
 /// Serializing and writing are synchronous and CPU-heavy, async code should run it with
 /// `tokio::task::spawn_blocking`.
-pub fn write_votable(schema: &Schema, batches: &[RecordBatch], writer: impl Write) -> DFResult<()> {
+pub fn write_votable(schema: &Schema, batches: &[RecordBatch], writer: impl Write) -> VoResult<()> {
     record_batches_to_votable(schema, batches)?
         .wrap()
         .to_ivoa_xml_writer(writer)
-        .map_err(|e| DataFusionError::External(Box::new(e)))
+        .context(WriteSnafu)
 }
 
 #[cfg(test)]

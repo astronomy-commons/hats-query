@@ -1,6 +1,8 @@
 //! Unit tests of [`crate::hats::catalog`].
 
 use super::*;
+use crate::CoreError;
+use crate::hats::HatsError;
 use crate::tables::VoColumnMetadata;
 use crate::tests::util::{WORKSPACE_ROOT, test_data_location, test_data_path};
 use datafusion::execution::object_store::ObjectStoreUrl;
@@ -119,10 +121,13 @@ async fn discover_collection() {
 #[tokio::test]
 async fn discover_neither() {
     let hats = Hats::new(test_data_location("does_not_exist"));
-    let Err(DataFusionError::Shared(err)) = hats.get_inner().await else {
+    let Err(HatsError::Shared { source }) = hats.get_inner().await else {
         panic!("expected an error");
     };
-    assert!(matches!(err.as_ref(), DataFusionError::Configuration(_)));
+    assert!(matches!(
+        source.as_ref(),
+        HatsError::NeitherCollectionNorCatalog { .. }
+    ));
 }
 
 #[tokio::test]
@@ -133,10 +138,13 @@ async fn discover_empty_collection_properties() {
     std::fs::write(dir.path().join("collection.properties"), "").unwrap();
     match HatsInner::try_from_discovery_location(&local_dir_location(dir.path())).await {
         Ok(_) => panic!("expected an error"),
-        Err(err) => assert!(
-            err.to_string().contains("Missing 'hats_primary_table_url'"),
-            "{err}"
-        ),
+        Err(err) => {
+            let report = CoreError::from(err).report().to_string();
+            assert!(
+                report.contains("Missing 'hats_primary_table_url'"),
+                "{report}"
+            );
+        }
     }
 }
 

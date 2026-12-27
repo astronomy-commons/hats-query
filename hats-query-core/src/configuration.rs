@@ -236,7 +236,12 @@ impl TapTableConfig {
 
     /// Require a "schema.table" name, with a schema other than the reserved TAP_SCHEMA.
     fn validate(&self) -> Result<(), String> {
-        let schema = schema_of(&self.name).map_err(|err| err.to_string())?;
+        let schema = schema_of(&self.name).ok_or_else(|| {
+            format!(
+                "Table name '{}' must be qualified with a schema, e.g. 'schema.table'",
+                self.name
+            )
+        })?;
         if is_tap_schema(&schema) {
             return Err(format!("Schema '{schema}' is reserved for {TAP_SCHEMA}"));
         }

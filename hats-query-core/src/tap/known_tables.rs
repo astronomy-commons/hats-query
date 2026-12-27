@@ -2,8 +2,10 @@ use crate::configuration::TapTableConfig;
 use crate::hats::Hats;
 use crate::store::{Location, Storage};
 use crate::tables::{NamedTable, TableSource};
-use datafusion::common::{DataFusionError, Result as DFResult};
+use crate::tap::TapResult;
+use crate::tap::error::{LoadTableSnafu, ResolveTableSnafu};
 use futures_util::future::try_join_all;
+use snafu::ResultExt as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -16,27 +18,24 @@ impl KnownTables {
     pub(crate) fn from_tap_table_configs(
         storage: &Storage,
         configs: Vec<TapTableConfig>,
-    ) -> DFResult<Self> {
+    ) -> TapResult<Self> {
         let tables = configs
             .into_iter()
             .map(|config| {
                 let location = storage
                     .resolve(&Location::Mounted(config.path))
-                    .map_err(|e| e.context(format!("Cannot resolve table '{}'", config.name)))?;
+                    .context(ResolveTableSnafu { name: &config.name })?;
                 Ok((config.name, Hats::new(location)))
             })
-            .collect::<DFResult<_>>()?;
+            .collect::<TapResult<_>>()?;
         Ok(Self { tables })
     }
 
     /// Loads the known tables' metadata, returns them with their HATS sources.
-    pub(crate) async fn named_tables(&self) -> DFResult<Vec<NamedTable>> {
+    pub(crate) async fn named_tables(&self) -> TapResult<Vec<NamedTable>> {
         try_join_all(self.tables.iter().map(|(name, hats)| async move {
-            let metadata = hats
-                .metadata()
-                .await
-                .map_err(|e| e.context(format!("Cannot load table '{name}'")))?;
-            Ok::<_, DataFusionError>(NamedTable::new(
+            let metadata = hats.metadata().await.context(LoadTableSnafu { name })?;
+            TapResult::Ok(NamedTable::new(
                 name.clone(),
                 metadata,
                 TableSource::Hats(hats.clone()),

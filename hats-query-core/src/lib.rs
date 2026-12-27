@@ -6,6 +6,7 @@ mod common;
 pub mod configuration;
 pub mod dali;
 mod engine;
+mod error;
 pub mod hats;
 pub mod store;
 pub mod tables;
@@ -13,4 +14,5 @@ pub mod tap;
 #[cfg(test)]
 mod tests;
 
-pub use engine::Engine;
+pub use engine::{Engine, EngineError};
+pub use error::{CoreError, CoreErrorKind, CoreErrorReport, CoreResult};

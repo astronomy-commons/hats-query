@@ -35,6 +35,18 @@ async def test_read_bytes(engine) -> None:
     assert properties.startswith(b"#HATS Collection")
 
 
+async def test_read_bytes_missing_file(engine) -> None:
+    """Verify that reading a missing file raises FileNotFoundError naming the file"""
+    with pytest.raises(FileNotFoundError, match="Cannot read '.*missing.properties'"):
+        await engine.read_bytes("/hats/small_sky_o1_collection/missing.properties")
+
+
+def test_query_unknown_table(engine) -> None:
+    """Verify that a query of an unknown table raises ValueError"""
+    with pytest.raises(ValueError, match="small_sky.missing"):
+        engine.query("SELECT * FROM small_sky.missing")
+
+
 async def test_query_tap_schema(engine) -> None:
     """Verify that TAP_SCHEMA.tables lists the served tables"""
     table_names = [

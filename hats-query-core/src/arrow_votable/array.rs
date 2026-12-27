@@ -1,5 +1,8 @@
+use crate::arrow_votable::VoError;
 use crate::arrow_votable::data_type::ArrowDataTypeVoExt as _;
-use crate::arrow_votable::error::{VoConversionErrorKind, in_array_element};
+use crate::arrow_votable::error::{
+    BuildArraySnafu, CastSnafu, MissingValueSnafu, NotStorageSnafu, VoConversionErrorKind, VoResult,
+};
 use chrono::{NaiveDate, NaiveTime};
 use datafusion::arrow::array::{
     Array, ArrayRef, AsArray, FixedSizeListArray, GenericListArray, OffsetSizeTrait, PrimitiveArray,
@@ -12,8 +15,8 @@ use datafusion::arrow::datatypes::{
     TimestampSecondType, UInt64Type,
 };
 use datafusion::arrow::util::display::{ArrayFormatter, FormatOptions};
-use datafusion::common::{DataFusionError, Result as DFResult};
 use itertools::Either;
+use snafu::{OptionExt as _, ResultExt as _};
 use std::iter::once;
 use std::ops::Range;
 use std::sync::Arc;
@@ -38,11 +41,11 @@ pub(super) trait ArrowArrayVoExt {
     ///
     /// Dates and timestamps outside years 0000–9999 are an error, DALI timestamps have
     /// four-digit years.
-    fn storage_array(&self) -> DFResult<ArrayRef>;
+    fn storage_array(&self) -> VoResult<ArrayRef>;
 }
 
 impl ArrowArrayVoExt for ArrayRef {
-    fn storage_array(&self) -> DFResult<ArrayRef> {
+    fn storage_array(&self) -> VoResult<ArrayRef> {
         let data_type = self.data_type();
         match data_type {
             DataType::Dictionary(_key, value) => strict_cast(self, value)?.storage_array(),
@@ -90,23 +93,22 @@ impl ArrowArrayVoExt for ArrayRef {
             }
             // A fixed-size list slice slices its child array too
             DataType::FixedSizeList(..) => {
-                let DataType::FixedSizeList(item, size) = data_type.storage_type()? else {
-                    return Err(DataFusionError::Internal(format!(
-                        "No fixed-size list storage of {data_type}"
-                    )));
+                let storage = data_type.storage_type()?;
+                let DataType::FixedSizeList(item, size) = storage else {
+                    return NotStorageSnafu { data_type: storage }.fail();
                 };
                 let list = self.as_fixed_size_list();
                 let length = size.as_usize();
                 let valid_elements =
                     valid_rows(list).map(|rows| rows.start * length..rows.end * length);
-                let values =
-                    elements_storage(list.values(), valid_elements).map_err(in_array_element)?;
-                Ok(Arc::new(FixedSizeListArray::try_new(
-                    item,
-                    size,
-                    values,
-                    list.nulls().cloned(),
-                )?))
+                let values = elements_storage(list.values(), valid_elements)
+                    .map_err(VoError::in_array_element)?;
+                let storage =
+                    FixedSizeListArray::try_new(item, size, values, list.nulls().cloned())
+                        .context(BuildArraySnafu {
+                            data_type: data_type.clone(),
+                        })?;
+                Ok(Arc::new(storage))
             }
             _ => {
                 let storage = data_type.storage_type()?;
@@ -124,13 +126,10 @@ impl ArrowArrayVoExt for ArrayRef {
 /// offset type.
 ///
 /// A list slice shares the whole child array, only the elements of its rows are converted.
-fn list_storage<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> DFResult<ArrayRef> {
-    let (DataType::List(item) | DataType::LargeList(item)) = list.data_type().storage_type()?
-    else {
-        return Err(DataFusionError::Internal(format!(
-            "No list storage of {}",
-            list.data_type()
-        )));
+fn list_storage<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> VoResult<ArrayRef> {
+    let storage = list.data_type().storage_type()?;
+    let (DataType::List(item) | DataType::LargeList(item)) = storage else {
+        return NotStorageSnafu { data_type: storage }.fail();
     };
     let offsets = list.offsets();
     let first = offsets[0].as_usize();
@@ -138,19 +137,18 @@ fn list_storage<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> DFResult<Arra
     let valid_elements = valid_rows(list)
         .map(|rows| offsets[rows.start].as_usize() - first..offsets[rows.end].as_usize() - first);
     let values = elements_storage(&list.values().slice(first, last - first), valid_elements)
-        .map_err(in_array_element)?;
+        .map_err(VoError::in_array_element)?;
     // Offsets into the elements of the rows
     let offsets = if first == 0 {
         offsets.clone()
     } else {
         OffsetBuffer::new(offsets.iter().map(|offset| *offset - offsets[0]).collect())
     };
-    Ok(Arc::new(GenericListArray::<O>::try_new(
-        item,
-        offsets,
-        values,
-        list.nulls().cloned(),
-    )?))
+    let storage = GenericListArray::<O>::try_new(item, offsets, values, list.nulls().cloned())
+        .context(BuildArraySnafu {
+            data_type: list.data_type().clone(),
+        })?;
+    Ok(Arc::new(storage))
 }
 
 /// Ranges of consecutive non-null rows of an array.
@@ -169,7 +167,7 @@ fn valid_rows(array: &dyn Array) -> impl Iterator<Item = Range<usize>> {
 fn elements_storage(
     values: &ArrayRef,
     valid: impl Iterator<Item = Range<usize>>,
-) -> DFResult<ArrayRef> {
+) -> VoResult<ArrayRef> {
     match values.data_type() {
         DataType::Dictionary(_key, value) => elements_storage(&strict_cast(values, value)?, valid),
         DataType::UInt64 => uint64_storage(values.as_primitive(), valid),
@@ -183,7 +181,7 @@ fn elements_storage(
 fn uint64_storage(
     array: &PrimitiveArray<UInt64Type>,
     valid: impl Iterator<Item = Range<usize>>,
-) -> DFResult<ArrayRef> {
+) -> VoResult<ArrayRef> {
     let largest = valid
         .filter_map(|range| max(&array.slice(range.start, range.len())))
         .max();
@@ -194,15 +192,17 @@ fn uint64_storage(
     }
     // Values up to the int64 maximum have the same bytes in both types
     let values = ScalarBuffer::from(array.values().inner().clone());
-    Ok(Arc::new(PrimitiveArray::<Int64Type>::try_new(
-        values,
-        array.nulls().cloned(),
-    )?))
+    let storage = PrimitiveArray::<Int64Type>::try_new(values, array.nulls().cloned()).context(
+        BuildArraySnafu {
+            data_type: DataType::UInt64,
+        },
+    )?;
+    Ok(Arc::new(storage))
 }
 
 /// Checks that Date32 or timestamp values are in years 0000–9999, which DALI timestamps can
 /// represent, see DALI 1.1, Section 3.3.3.
-fn check_dali_date_range<T: DaliDateRange>(array: &PrimitiveArray<T>) -> DFResult<()> {
+fn check_dali_date_range<T: DaliDateRange>(array: &PrimitiveArray<T>) -> VoResult<()> {
     // Nanosecond timestamps can't hold these years, all their values are in years 1677–2262
     let Some(range) = T::dali_date_range() else {
         return Ok(());
@@ -216,7 +216,9 @@ fn check_dali_date_range<T: DaliDateRange>(array: &PrimitiveArray<T>) -> DFResul
     let i = array
         .iter()
         .position(|value| value == Some(outside))
-        .ok_or_else(|| DataFusionError::Internal(format!("No value {outside:?} in the array")))?;
+        .context(MissingValueSnafu {
+            value: format!("{outside:?}"),
+        })?;
     let formatted = ArrayFormatter::try_new(array, &FormatOptions::new())
         .and_then(|formatter| formatter.value(i).try_to_string())
         // Values beyond the range of Arrow formatting
@@ -285,12 +287,15 @@ fn timestamp_dali_date_range<T: ArrowTimestampType>() -> Option<Range<i64>> {
 
 /// Casts an array, failing on values which can't be converted, instead of replacing them with
 /// nulls or, for formatted temporal values, with error messages.
-fn strict_cast(array: &ArrayRef, to: &DataType) -> DFResult<ArrayRef> {
+fn strict_cast(array: &ArrayRef, to: &DataType) -> VoResult<ArrayRef> {
     let options = CastOptions {
         safe: false,
         format_options: FormatOptions::new().with_display_error(false),
     };
-    Ok(cast_with_options(array, to, &options)?)
+    cast_with_options(array, to, &options).context(CastSnafu {
+        from: array.data_type().clone(),
+        to: to.clone(),
+    })
 }
 
 #[cfg(test)]

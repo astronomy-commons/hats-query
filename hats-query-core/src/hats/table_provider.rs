@@ -1,4 +1,5 @@
 use crate::hats::Hats;
+use crate::hats::error::HatsResult;
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::Session;
@@ -21,7 +22,7 @@ pub struct HatsTableProvider {
 }
 
 impl HatsTableProvider {
-    pub async fn new(hats: Arc<Hats>) -> DFResult<Self> {
+    pub async fn new(hats: Arc<Hats>) -> HatsResult<Self> {
         let schema = hats.metadata().await?.schema();
         Ok(Self { hats, schema })
     }

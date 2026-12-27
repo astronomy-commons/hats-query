@@ -1,7 +1,6 @@
 use crate::configuration::MountConfig;
 use crate::store::mount_tree::MountTree;
-use crate::store::{Location, StorePath};
-use datafusion::common::Result as DFResult;
+use crate::store::{Location, StoreError, StorePath};
 use datafusion::prelude::SessionContext;
 
 /// The storage system, which resolves locations and registers stores with DataFusion sessions.
@@ -12,7 +11,7 @@ pub(crate) struct Storage {
 }
 
 impl Storage {
-    pub(crate) fn from_mount_configs(mount_configs: Vec<MountConfig>) -> DFResult<Self> {
+    pub(crate) fn from_mount_configs(mount_configs: Vec<MountConfig>) -> Result<Self, StoreError> {
         Ok(Self {
             mounts: MountTree::from_mount_configs(mount_configs)?,
         })
@@ -24,7 +23,7 @@ impl Storage {
     }
 
     /// Finds the store containing `location`, returns the store and the path inside it.
-    pub(crate) fn resolve(&self, location: &Location) -> DFResult<StorePath> {
+    pub(crate) fn resolve(&self, location: &Location) -> Result<StorePath, StoreError> {
         match location {
             Location::Mounted(path) => self.mounts.resolve(path),
         }

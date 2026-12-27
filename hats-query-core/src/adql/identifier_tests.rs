@@ -10,7 +10,7 @@ fn keywords_are_sorted() {
 
 #[test]
 fn schema_of_unqualified() {
-    assert!(schema_of("unqualified").is_err());
+    assert!(schema_of("unqualified").is_none());
 }
 
 #[test]

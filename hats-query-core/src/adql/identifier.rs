@@ -1,7 +1,7 @@
 //! ADQL identifiers.
 
 use super::parser::AdqlDialect;
-use datafusion::common::{DataFusionError, Result as DFResult, TableReference};
+use datafusion::common::TableReference;
 use datafusion::sql::sqlparser::dialect::Dialect;
 use std::borrow::Cow;
 
@@ -295,16 +295,11 @@ pub(crate) fn delimit_if_needed(name: &str) -> Cow<'_, str> {
 
 /// Returns the schema part of a "schema.table" name, keeping its case and unquoting it.
 ///
-/// Returns an error if the name has no schema part.
-pub(crate) fn schema_of(table_name: &str) -> DFResult<String> {
+/// Returns [None] if the name has no schema part.
+pub(crate) fn schema_of(table_name: &str) -> Option<String> {
     TableReference::parse_str_normalized(table_name, true)
         .schema()
         .map(ToOwned::to_owned)
-        .ok_or_else(|| {
-            DataFusionError::Configuration(format!(
-                "Table name '{table_name}' must be qualified with a schema, e.g. 'schema.table'"
-            ))
-        })
 }
 
 /// Whether `name` can be written in ADQL queries without double quotes, in any letter case.

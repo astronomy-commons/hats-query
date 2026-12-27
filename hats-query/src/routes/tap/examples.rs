@@ -1,10 +1,11 @@
 //! DALI examples endpoint.
 
+use crate::error::{ApiError, RenderSnafu};
 use askama::Template;
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use hats_query_core::configuration::{Configuration, TapExampleConfig};
+use snafu::ResultExt as _;
 use std::sync::Arc;
 
 /// DALI examples template.
@@ -18,12 +19,12 @@ struct Tmpl<'a> {
 /// DALI examples page listing the configured example queries.
 pub(super) async fn examples_handler(
     State(config): State<Arc<Configuration>>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<impl IntoResponse, ApiError> {
     let template = Tmpl {
         examples: &config.tap.examples,
     };
-    let body = template
-        .render()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let body = template.render().context(RenderSnafu {
+        page: "DALI examples",
+    })?;
     Ok(Html(body))
 }

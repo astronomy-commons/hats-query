@@ -187,10 +187,7 @@ fn resolve_without_mount() {
     let tree = MountTree::from_mount_configs(vec![mount_config("/top")]).unwrap();
     for path in ["/", "/other", "/other/top"] {
         let result = tree.resolve(&path.into());
-        assert!(
-            matches!(result, Err(DataFusionError::Configuration(_))),
-            "{path}"
-        );
+        assert!(matches!(result, Err(StoreError::NoMount { .. })), "{path}");
     }
 }
 
@@ -206,7 +203,7 @@ fn resolve_keeps_dot_dot_inside_mount() {
 fn duplicate_mount_path() {
     for path in ["/", "/top"] {
         let result = MountTree::from_mount_configs(vec![mount_config(path), mount_config(path)]);
-        assert!(matches!(result, Err(DataFusionError::Configuration(_))));
+        assert!(matches!(result, Err(StoreError::DuplicateMount { .. })));
     }
 }
 
@@ -217,5 +214,5 @@ fn remote_source_unsupported() {
         source: MountSource::Remote(Url::parse("s3://bucket/prefix").unwrap()),
     };
     let result = MountTree::from_mount_configs(vec![config]);
-    assert!(matches!(result, Err(DataFusionError::Configuration(_))));
+    assert!(matches!(result, Err(StoreError::RemoteSource { .. })));
 }

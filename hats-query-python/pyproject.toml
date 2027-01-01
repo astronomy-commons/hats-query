@@ -36,7 +36,7 @@ test = [
 ]
 
 [build-system]
-requires = ["maturin>=1.9,<2"]
+requires = ["maturin>=1.17.3,<2"]
 build-backend = "maturin"
 
 # The version comes from the workspace Cargo.toml. The wheel is abi3, set by pyo3's "abi3-pyXY" feature in Cargo.toml,
